@@ -24,7 +24,16 @@ class Profile(StrictModel):
     existing_text: Literal["replace", "skip", "rebuild"] = "replace"
     image_mode: Literal["preserve", "lossless", "custom"] = "preserve"
     color: Literal[
-        "preserve", "rgb", "gray8", "gray4", "palette16", "palette256", "bilevel"
+        "preserve",
+        "rgb",
+        "gray8",
+        "gray4",
+        "palette16",
+        "palette32",
+        "palette64",
+        "palette128",
+        "palette256",
+        "bilevel",
     ] = "preserve"
     codec: Literal["auto", "flate", "jpeg", "g4"] = "auto"
     output_dpi: int | None = Field(default=None, ge=72, le=1200)
@@ -44,12 +53,9 @@ class Profile(StrictModel):
             raise ValueError(
                 "Choose Custom image processing to change color, resolution, or codec"
             )
-        if self.codec == "jpeg" and self.color in {
-            "gray4",
-            "palette16",
-            "palette256",
-            "bilevel",
-        }:
+        if self.codec == "jpeg" and (
+            self.color.startswith("palette") or self.color in {"gray4", "bilevel"}
+        ):
             raise ValueError(
                 "JPEG supports RGB or 8-bit grayscale; choose Auto/Flate for reduced-depth images"
             )

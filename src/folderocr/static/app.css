@@ -25,7 +25,10 @@ header {
   border-bottom: 1px solid;
   padding-bottom: 1rem;
 }
-#connection {
+.header-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   margin-left: auto;
 }
 main {
@@ -78,11 +81,20 @@ input[type="checkbox"] {
 }
 .profile-actions {
   align-items: end;
-  margin: 0.5rem 0;
+  margin: 0 0 0.5rem;
 }
-#profile-picker {
+select:enabled {
   color: black;
   background-color: white;
+}
+#profile-picker.modified {
+  font-style: italic;
+}
+#profile-picker option {
+  font-style: normal;
+}
+#profile-picker.modified option:checked {
+  font-style: italic;
 }
 nav [aria-current="page"] {
   font-weight: bold;
@@ -100,6 +112,9 @@ nav [aria-current="page"] {
 .home-layout {
   padding-top: 1rem;
 }
+.home-layout > * > h2 {
+  margin: 0 0 0.75rem;
+}
 #file-selection:empty {
   display: none;
 }
@@ -116,9 +131,6 @@ nav [aria-current="page"] {
 }
 #drop-zone.dragging {
   outline: 2px solid;
-}
-footer {
-  margin-top: 1rem;
 }
 .error,
 .warning,

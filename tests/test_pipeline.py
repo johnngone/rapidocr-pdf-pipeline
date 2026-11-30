@@ -162,6 +162,9 @@ def test_checkpoint_resume_and_cancel(paths, db):
         ("gray8", "jpeg", 8, "/DCTDecode"),
         ("gray4", "flate", 4, "/FlateDecode"),
         ("palette16", "flate", 4, "/FlateDecode"),
+        ("palette32", "flate", 8, "/FlateDecode"),
+        ("palette64", "flate", 8, "/FlateDecode"),
+        ("palette128", "flate", 8, "/FlateDecode"),
         ("palette256", "flate", 8, "/FlateDecode"),
         ("bilevel", "g4", 1, "/CCITTFaxDecode"),
     ],
@@ -180,6 +183,8 @@ def test_image_conversion(tmp_path, color, codec, bits, filter_):
         obj = next(iter(d.pages[0].images.values()))
         assert obj.BitsPerComponent == bits and str(obj.Filter) == filter_
         assert obj.Width <= 417 and obj.Height <= 556
+        if color.startswith("palette"):
+            assert int(obj.ColorSpace[2]) + 1 == int(color.removeprefix("palette"))
     with fitz.open(dest) as d:
         assert d[0].get_pixmap().width == 300
 

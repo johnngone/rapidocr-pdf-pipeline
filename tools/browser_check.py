@@ -11,6 +11,7 @@ import pymupdf as fitz
 from playwright.sync_api import sync_playwright
 import uvicorn
 
+from folderocr import __version__
 from folderocr.config import Paths
 from folderocr.db import Database
 from folderocr.files import fingerprint
@@ -95,7 +96,28 @@ def main():
                 assert page.locator("[name=cpu_threads], #settings-form").count() == 0
                 page.locator("#profile-picker").select_option("small-standard")
                 original = db.profiles()["small-standard"]["ocr_dpi"]
+                assert page.locator("#save-profile").inner_text() == "Save Current"
+                assert page.locator("#save-new").inner_text() == "Save New"
                 dpi = "420" if mode == "desktop" else "480"
+                page.locator("[name=ocr_dpi]").fill(str(original + 1))
+                assert (
+                    page.locator("#profile-picker option:checked")
+                    .inner_text()
+                    .endswith(" - modified")
+                )
+                assert (
+                    page.locator("#profile-picker").evaluate(
+                        "e => getComputedStyle(e).fontStyle"
+                    )
+                    == "italic"
+                )
+                page.locator("[name=ocr_dpi]").fill(str(original))
+                assert (
+                    not page.locator("#profile-picker option:checked")
+                    .inner_text()
+                    .endswith(" - modified")
+                )
+                assert page.locator("#save-profile").is_disabled()
                 page.locator("[name=ocr_dpi]").fill(dpi)
                 page.locator("[name=image_dpi]").fill("150")
                 assert page.locator("#save-profile").is_enabled()
@@ -122,6 +144,11 @@ def main():
                 page.wait_for_selector('#notice:text("Profile saved.")')
                 assert db.profiles()["small-standard"]["ocr_dpi"] == int(dpi)
                 assert page.locator("#save-profile").is_disabled()
+                assert (
+                    not page.locator("#profile-picker option:checked")
+                    .inner_text()
+                    .endswith(" - modified")
+                )
                 page.locator("#profile-picker").select_option("compact-grayscale")
                 assert page.locator("[name=codec]").input_value() == "jpeg"
                 page.locator("[name=output_dpi]").fill("")
@@ -142,6 +169,18 @@ def main():
                 page.reload()
                 page.wait_for_selector("[name=ocr_dpi]")
                 assert page.locator("#profile-picker").input_value() == saved_id
+                saved_dpi = db.profiles()[saved_id]["ocr_dpi"]
+                page.locator("[name=ocr_dpi]").fill(str(saved_dpi + 1))
+                page.get_by_role("link", name="History", exact=True).click()
+                page.get_by_role("link", name="Home", exact=True).click()
+                page.wait_for_selector("[name=ocr_dpi]")
+                assert page.locator("#profile-picker").input_value() == saved_id
+                assert page.locator("[name=ocr_dpi]").input_value() == str(saved_dpi)
+                assert (
+                    not page.locator("#profile-picker option:checked")
+                    .inner_text()
+                    .endswith(" - modified")
+                )
                 assert db.settings().resources.cpu_threads == 3
                 page.locator("#rename-profile").click()
                 assert page.locator("#rename-profile").is_hidden()
@@ -199,7 +238,22 @@ def main():
                     )
                     == "0px"
                 )
-                assert "trusted LAN" not in page.locator("footer").inner_text()
+                assert page.locator("footer").count() == 0
+                assert (
+                    page.locator("header #version").get_attribute("href")
+                    == "https://github.com/johnngone/rapidocr-pdf-pipeline"
+                )
+                assert page.locator(".header-status").inner_text().replace(
+                    "\n", " "
+                ).split() == ["Live", "·", f"v{__version__}"]
+                assert page.locator(".home-layout > * > h2").all_text_contents() == [
+                    "Upload",
+                    "Profile",
+                    "Queue",
+                ]
+                assert page.locator("select:enabled").evaluate_all(
+                    "items => items.every(e => getComputedStyle(e).backgroundColor === 'rgb(255, 255, 255)')"
+                )
                 assert page.evaluate(
                     "document.documentElement.scrollWidth <= innerWidth+1"
                 )
@@ -217,8 +271,16 @@ def main():
                         "e => e.scrollHeight > e.clientHeight"
                     )
                     assert page.locator("#queue-panel #upload-submit").is_visible()
+                    headings = page.locator(".home-layout > * > h2").all()
                     assert (
-                        page.locator("#queue-panel footer a").inner_text() == "GitHub"
+                        max(h.bounding_box()["y"] for h in headings)
+                        - min(h.bounding_box()["y"] for h in headings)
+                        < 2
+                    )
+                    upload = page.locator("#upload-submit").bounding_box()
+                    pause = page.locator("#pause").bounding_box()
+                    assert (
+                        abs(upload["y"] - pause["y"]) < 2 and upload["x"] < pause["x"]
                     )
                 else:
                     assert (

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rapidocr-pdf-pipeline"
-version = "0.2.7"
+version = "0.2.8"
 description = "Local watched-folder OCR, preservation and document processing dashboard"
 requires-python = ">=3.12"
 dependencies = [

@@ -16,7 +16,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.7
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.8
 ```
 
 | Mount | Purpose |
@@ -36,7 +36,7 @@ Import `unraid/rapidocr-pdf-pipeline.xml` using Unraid's Docker template mechani
 
 For optional GPU access, install/configure the host's NVIDIA Driver plugin, enable Advanced View, add `--runtime=nvidia` under Extra Parameters, and set `NVIDIA_VISIBLE_DEVICES` to `all` or the chosen GPU UUID. Standard Docker uses NVIDIA Container Toolkit with `--gpus all` and the visibility variable. OCR execution settings remain in the dashboard.
 
-The image includes CPU ONNX Runtime 1.32.0 and a separate OCR-only environment using ONNX Runtime GPU 1.20.2, CUDA 12.4 runtime libraries and cuDNN 9.10.2.71. The originally proposed 1.20.1 GPU wheel is unavailable on PyPI; the available patch release is pinned instead. They never import competing CPU/GPU ONNX packages into one interpreter. NVIDIA's [cuDNN compatibility matrix](https://docs.nvidia.com/deeplearning/cudnn/backend/v9.10.2/reference/support-matrix.html) lists support for SM 6.x with CUDA 12.4; the host driver must meet that matrix. This is compatibility evidence, not a hardware acceptance result.
+The image includes CPU ONNX Runtime 1.32.0 and a separate OCR-only environment using ONNX Runtime GPU 1.20.2, CUDA 12.4 runtime libraries and cuDNN 9.10.2.21. The originally proposed 1.20.1 GPU wheel is unavailable on PyPI; the available patch release is pinned instead. They never import competing CPU/GPU ONNX packages into one interpreter. NVIDIA's [cuDNN compatibility matrix](https://docs.nvidia.com/deeplearning/cudnn/backend/v9.10.2/reference/support-matrix.html) lists support for SM 6.x with CUDA 12.4; the host driver must meet that matrix. This is compatibility evidence, not a hardware acceptance result.
 
 Auto uses GPU after a model self-test; any CPU fallback is shown on the job. Explicit GPU mode fails with a diagnostic when CUDA cannot run. Requested settings, actual session providers and model checksums are saved in the coordinate sidecar. The ONNX arena budget is not a hard limit on total VRAM. Resource limits are snapshotted per job; newly lowered concurrency takes effect as existing workers finish.
 
@@ -86,7 +86,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.2.7`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.2.8`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 

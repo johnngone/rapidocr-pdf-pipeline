@@ -14,6 +14,7 @@
   {% if view == 'home' %}
   <div class="home-layout">
   <form id="upload">
+    <h2>Upload</h2>
     <div id="drop-zone">
       <strong>Drag and drop files here</strong>
       <input id="files" aria-label="Choose files" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff" required>
@@ -21,8 +22,14 @@
     </div>
   </form>
   <section id="profile-panel" aria-label="Processing profile">
+    <h2>Profile</h2>
     <div class="profile-actions">
-      <label class="profile-picker">Profile <select id="profile-picker"></select></label>
+      <label class="profile-picker"><select id="profile-picker" aria-label="Profile"></select></label>
+      <button id="save-profile" type="button" disabled>Save Current</button>
+      <button id="save-new" type="button">Save New</button>
+      <input id="new-profile-name" form="profile-form" placeholder="Profile name" aria-label="Profile name" maxlength="100" hidden>
+      <button id="create-profile" form="profile-form" hidden>Save</button>
+      <button id="cancel-profile" type="button" hidden>Cancel</button>
       <form id="rename-form">
         <button id="rename-profile" type="button">Rename</button>
         <input id="rename-name" aria-label="Rename profile" maxlength="100" required hidden disabled>
@@ -33,28 +40,22 @@
     </div>
     <form id="profile-form">
       <div id="profile-fields"></div>
-      <div class="actions">
-        <button id="save-profile" type="button" disabled>Save selected profile</button>
-        <button id="save-new" type="button">Save as new profile</button>
-        <input id="new-profile-name" placeholder="Profile name" aria-label="Profile name" maxlength="100" hidden>
-        <button id="create-profile" hidden>Save new profile</button>
-        <button id="cancel-profile" type="button" hidden>Cancel</button>
-      </div>
     </form>
   </section>
   <aside id="queue-panel" aria-label="Upload and queue">
+  <h2>Queue</h2>
   <div class="actions">
     <button id="upload-submit" type="submit" form="upload">Upload</button>
+    <button id="pause">Pause queue</button>
     <progress id="upload-progress" max="100" value="0" hidden></progress>
     <span id="upload-message" role="status"></span>
   </div>
   {% endif %}
   {% if view != 'settings' %}
-  <div class="heading">{% if view == 'home' %}<h2>Queue</h2>{% endif %}<button id="pause">Pause queue</button></div>
+  {% if view != 'home' %}<div class="heading"><button id="pause">Pause queue</button></div>{% endif %}
   <div id="metrics"></div>
   <div id="jobs" aria-live="polite"></div>
   {% if view == 'home' %}
-  <footer>{% include 'footer.html' %}</footer>
   </aside>
   </div>
   {% endif %}
@@ -69,6 +70,5 @@
   <details><summary>System status</summary><div id="metrics"></div><pre id="health"></pre></details>
   {% endif %}
 </main>
-{% if view != 'home' %}<footer>{% include 'footer.html' %}</footer>{% endif %}
 </body>
 </html>

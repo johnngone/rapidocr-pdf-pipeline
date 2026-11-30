@@ -287,9 +287,9 @@ def _replace_image(pdf, obj, image, profile):
         image = image.convert("RGB")
     elif mode in {"gray8", "gray4"}:
         image = image.convert("L")
-    elif mode in {"palette16", "palette256"}:
+    elif mode.startswith("palette"):
         image = image.convert("RGB").quantize(
-            colors=16 if mode == "palette16" else 256,
+            colors=int(mode.removeprefix("palette")),
             dither=Image.Dither.FLOYDSTEINBERG if profile.dither else Image.Dither.NONE,
         )
     elif mode == "bilevel":
@@ -351,7 +351,9 @@ def _replace_image(pdf, obj, image, profile):
                 np.rint(np.asarray(levels, dtype=float) / 17).astype(np.uint8)
             )
         elif image.mode == "P":
-            colors = 16 if mode == "palette16" else 256
+            colors = (
+                int(mode.removeprefix("palette")) if mode.startswith("palette") else 256
+            )
             bpc = 4 if colors == 16 else 8
             cs = Array(
                 [

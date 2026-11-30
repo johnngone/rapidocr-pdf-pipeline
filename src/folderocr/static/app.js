@@ -31,11 +31,18 @@ function el(tag, text, cls) {
 function options(select, values, current) {
   select.replaceChildren();
   for (const [v, t] of Object.entries(values)) {
+    if (typeof t === "object") {
+      const group = el("optgroup");
+      group.label = v;
+      options(group, t);
+      select.append(group);
+      continue;
+    }
     let o = el("option", t);
     o.value = v;
     select.append(o);
   }
-  select.value = current;
+  if (current !== undefined) select.value = current;
 }
 const choices = {
   model: ["small", "medium"],
@@ -51,13 +58,20 @@ const choices = {
     custom: "Custom",
   },
   color: {
-    preserve: "Preserve color",
-    rgb: "RGB",
-    gray8: "8-bit grayscale",
-    gray4: "16-shade grayscale",
-    palette16: "16-color palette",
-    palette256: "256-color palette",
-    bilevel: "1-bit black-and-white",
+    preserve: "Preserve original",
+    Color: {
+      rgb: "RGB - 16,777,216 colors",
+      palette256: "Palette - 256 colors",
+      palette128: "Palette - 128 colors",
+      palette64: "Palette - 64 colors",
+      palette32: "Palette - 32 colors",
+      palette16: "Palette - 16 colors",
+    },
+    Grayscale: {
+      gray8: "Grayscale - 256 shades (8-bit)",
+      gray4: "Grayscale - 16 shades (4-bit)",
+      bilevel: "Black and white - 2 shades (1-bit)",
+    },
   },
   codec: { auto: "Auto", flate: "Flate", jpeg: "JPEG", g4: "CCITT Group 4" },
   jpeg_subsampling: ["444", "422", "420"],
@@ -79,7 +93,6 @@ const labels = {
   output_dpi: "Maximum output DPI",
   jpeg_subsampling: "JPEG color subsampling",
   jpeg_quality: "JPEG quality",
-  gray4: "16-shade grayscale",
   deskew_angle: "Deskew angle (°)",
   cpu_threads: "CPU threads per worker",
   concurrency: "Concurrent documents",
@@ -104,7 +117,7 @@ const help = {
   orientation: "Classify text-line direction to help recognize upside-down text. Can improve oriented labels, with extra processing time.",
   existing_text: "Replace removes old invisible OCR while retaining visible text and vectors. Skip leaves pages containing text untouched. Rebuild rasterizes pages, replacing native text and vectors with an image.",
   image_mode: "Preserve retains original image streams. Lossless optimizes without changing decoded pixels. Custom enables color conversion, downsampling and codec controls; these can change the image.",
-  color: "Output image color and bit depth. Fewer colors or shades usually = smaller files, but less tonal detail. Gray8 has 256 shades; Gray4 has 16; black-and-white has 2. Color reduction changes pixels even with a lossless codec.",
+  color: "Output image color and bit depth. RGB supports up to 16,777,216 colors; palettes limit the image to the selected number of colors. Grayscale offers 256 or 16 shades; black and white offers 2. Fewer colors or shades usually = smaller files, but less detail. Color reduction changes pixels even with a lossless codec.",
   codec: "Image encoding. JPEG is lossy; Flate is lossless; Group 4 is lossless for 1-bit black-and-white. Auto selects Group 4 for black-and-white and Flate otherwise. File size depends on the image.",
   output_dpi: "Maximum output image resolution. Lower = fewer pixels and usually smaller files, with less detail. Images are not upsampled. Blank = keep resolution. OCR runs before lossy output compression.",
   jpeg_quality: "JPEG quality from 1 to 100. Lower = more compression and smaller files, but more visible artifacts. Higher = better quality and usually larger files. Only affects JPEG output.",
@@ -112,7 +125,7 @@ const help = {
   flate_level: "Lossless compression effort from 1 to 9. Higher = more compression effort and often smaller files, but slower encoding. Decoded pixels stay the same. Only affects Flate output.",
   dither: "Use a dot pattern to approximate missing shades during color reduction. Can improve gradients but add noise to drawings and increase file size. For black-and-white, dithering replaces the threshold setting.",
   threshold: "Black-and-white cutoff from 0 to 255 when dithering is off. Higher = more pixels turn black, making lines darker or thicker. Lower = more white, which can erase faint lines. Not a compression-strength control.",
-  deskew: "Off keeps the angle unchanged. OCR working image only straightens the image used for recognition. OCR plus output page also straightens the final page and expands its canvas to avoid clipping.",
+  deskew: "RapidOCR already straightens detected text crops, so separate page deskew is optional. Leave Off for mixed drawings and text: intentional diagonal labels and drawing lines can confuse automatic angle estimation. For consistently crooked scans, try OCR working image only; text coordinates are mapped back to the original page. OCR plus output page also straightens the visible page and expands its canvas to avoid clipping. Extra deskew adds processing and resampling, with no guaranteed accuracy improvement.",
   deskew_angle: "Manual rotation in degrees, from -5 to +5; the sign chooses direction. Larger absolute values = more rotation. Blank = estimate a small correction automatically. Use preview to check alignment.",
 };
 function formFields(target, obj) {
@@ -203,7 +216,7 @@ function compatibility() {
   for (const o of codec.options)
     o.disabled =
       (o.value === "jpeg" &&
-        ["gray4", "palette16", "palette256", "bilevel"].includes(color)) ||
+        (color.startsWith("palette") || ["gray4", "bilevel"].includes(color))) ||
       (o.value === "g4" && color !== "bilevel");
   if (codec.selectedOptions[0].disabled) codec.value = "auto";
   f.querySelector("[name=deskew_angle]").disabled =
@@ -263,10 +276,13 @@ function currentProfile() {
   return p;
 }
 function profileChanged() {
-  $("#save-profile").disabled =
-    !$("#new-profile-name").hidden ||
-    JSON.stringify(currentProfile()) ===
-      JSON.stringify(state.profiles[profileID]);
+  const modified = JSON.stringify(currentProfile()) !== JSON.stringify(state.profiles[profileID]);
+  const picker = $("#profile-picker");
+  picker.classList.toggle("modified", modified);
+  for (const option of picker.options)
+    option.textContent = state.profiles[option.value].name +
+      (modified && option.value === profileID ? " - modified" : "");
+  $("#save-profile").disabled = !$("#new-profile-name").hidden || !modified;
 }
 function newProfile(show) {
   for (const id of ["new-profile-name", "create-profile", "cancel-profile"])
@@ -294,6 +310,7 @@ function renameProfile(show) {
     $("#" + id).hidden = !show;
   $("#rename-name").disabled = !show;
   if (show) {
+    newProfile(false);
     resetDelete();
     $("#rename-name").value = state.profiles[profileID].name;
     $("#rename-name").focus();
@@ -321,7 +338,11 @@ function setupProfiles() {
     compatibility();
     profileChanged();
   };
-  $("#save-new").onclick = () => newProfile(true);
+  $("#save-new").onclick = () => {
+    renameProfile(false);
+    resetDelete();
+    newProfile(true);
+  };
   $("#cancel-profile").onclick = () => newProfile(false);
   $("#save-profile").onclick = () => $("#profile-form").requestSubmit();
   $("#rename-profile").onclick = () => renameProfile(true);
@@ -404,6 +425,9 @@ function setupProfiles() {
       notice(e.message);
     }
   };
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) location.reload();
+  });
 }
 function setupSettings() {
   const { default_profile, image_dpi, ...global } = state.settings;
