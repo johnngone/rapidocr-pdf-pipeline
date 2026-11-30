@@ -93,6 +93,28 @@ const labels = {
   image_dpi: "Fallback image DPI",
   minimum_free_mb: "Minimum free disk space (MiB)",
 };
+const help = {
+  model: "OCR model size. Small is faster and uses less memory; Medium may recognize difficult text better but needs more time and memory.",
+  ocr_dpi: "Resolution used to render pages for OCR. Higher = more detail, processing time and memory, up to the working-image limits. Does not change preserved output images.",
+  image_dpi: "Assumed resolution for image uploads with missing or invalid DPI metadata. Higher = a smaller physical page size, not more image detail. Blank = use the global fallback.",
+  detection_size: "Pixel size used by the text detector with Detection limit. Higher = potentially more detail, processing time and memory. Does not control output compression.",
+  detection_limit: "Min enlarges the detector image if its shorter side is below Detection resolution. Max shrinks it if its longer side exceeds that resolution. Max is useful for limiting detector workload.",
+  recognition_max_side: "Maximum side length of the OCR working image before detection and recognition. Higher = less reduction of large pages, potentially better small text, and more time and memory.",
+  confidence: "Minimum OCR confidence from 0 to 1. Higher = fewer uncertain results, but more faint or difficult labels may be omitted. Not a guarantee of accuracy.",
+  orientation: "Classify text-line direction to help recognize upside-down text. Can improve oriented labels, with extra processing time.",
+  existing_text: "Replace removes old invisible OCR while retaining visible text and vectors. Skip leaves pages containing text untouched. Rebuild rasterizes pages, replacing native text and vectors with an image.",
+  image_mode: "Preserve retains original image streams. Lossless optimizes without changing decoded pixels. Custom enables color conversion, downsampling and codec controls; these can change the image.",
+  color: "Output image color and bit depth. Fewer colors or shades usually = smaller files, but less tonal detail. Gray8 has 256 shades; Gray4 has 16; black-and-white has 2. Color reduction changes pixels even with a lossless codec.",
+  codec: "Image encoding. JPEG is lossy; Flate is lossless; Group 4 is lossless for 1-bit black-and-white. Auto selects Group 4 for black-and-white and Flate otherwise. File size depends on the image.",
+  output_dpi: "Maximum output image resolution. Lower = fewer pixels and usually smaller files, with less detail. Images are not upsampled. Blank = keep resolution. OCR runs before lossy output compression.",
+  jpeg_quality: "JPEG quality from 1 to 100. Lower = more compression and smaller files, but more visible artifacts. Higher = better quality and usually larger files. Only affects JPEG output.",
+  jpeg_subsampling: "JPEG color detail: 444 keeps full detail; 422 reduces it; 420 reduces it further. More reduction usually = smaller files, but colored text and lines may blur. No benefit for grayscale.",
+  flate_level: "Lossless compression effort from 1 to 9. Higher = more compression effort and often smaller files, but slower encoding. Decoded pixels stay the same. Only affects Flate output.",
+  dither: "Use a dot pattern to approximate missing shades during color reduction. Can improve gradients but add noise to drawings and increase file size. For black-and-white, dithering replaces the threshold setting.",
+  threshold: "Black-and-white cutoff from 0 to 255 when dithering is off. Higher = more pixels turn black, making lines darker or thicker. Lower = more white, which can erase faint lines. Not a compression-strength control.",
+  deskew: "Off keeps the angle unchanged. OCR working image only straightens the image used for recognition. OCR plus output page also straightens the final page and expands its canvas to avoid clipping.",
+  deskew_angle: "Manual rotation in degrees, from -5 to +5; the sign chooses direction. Larger absolute values = more rotation. Blank = estimate a small correction automatically. Use preview to check alignment.",
+};
 function formFields(target, obj) {
   target.replaceChildren();
   for (const [key, val] of Object.entries(obj)) {
@@ -128,6 +150,7 @@ function formFields(target, obj) {
       if (key === "output_dpi") input.placeholder = "Unchanged";
     }
     input.name = key;
+    if (help[key]) label.title = input.title = help[key];
     input.dataset.kind = ["image_dpi", "output_dpi", "deskew_angle"].includes(
       key,
     )
