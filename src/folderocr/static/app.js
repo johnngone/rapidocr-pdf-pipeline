@@ -1,6 +1,7 @@
 const $ = (s) => document.querySelector(s);
 let state,
   profileID,
+  settingsWrite = Promise.resolve(),
   refreshing = false;
 async function api(url, method = "GET", body) {
   const r = await fetch(url, {
@@ -248,11 +249,16 @@ function newProfile(show) {
   if (show) $("#new-profile-name").focus();
   profileChanged();
 }
-async function saveSettings(changes) {
-  state.settings = await api("/api/settings", "PUT", {
-    ...(await api("/api/settings")),
-    ...changes,
-  });
+function saveSettings(changes) {
+  settingsWrite = settingsWrite
+    .catch(() => {})
+    .then(async () => {
+      state.settings = await api("/api/settings", "PUT", {
+        ...(await api("/api/settings")),
+        ...changes,
+      });
+    });
+  return settingsWrite;
 }
 function setupProfiles() {
   profilesInto($("#profile-picker"));
@@ -289,9 +295,9 @@ function setupProfiles() {
     try {
       await api("/api/profiles/" + id, "PUT", p);
       state.profiles[id] = p;
+      if (creating) await saveSettings({ default_profile: id });
       profilesInto($("#profile-picker"), id);
       loadProfile();
-      if (creating) await saveSettings({ default_profile: id });
       notice("Profile saved.");
     } catch (e) {
       notice(e.message);

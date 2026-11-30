@@ -4,4 +4,4 @@ The interface uses square controls, plain blue links and fewer explanatory label
 
 GPU execution remains experimental pending target-hardware validation. Use separate test folders for rollout.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.0`. The attached Compose file and Unraid template use this version. The image digest and asset checksums identify the exact release.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.1`. The attached Compose file and Unraid template use this version. The image digest and asset checksums identify the exact release.
