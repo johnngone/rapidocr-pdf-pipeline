@@ -1,0 +1,5 @@
+Invisible text filtering is adapted from OCRmyPDF under MPL-2.0.
+Source: https://raw.githubusercontent.com/ocrmypdf/OCRmyPDF/main/src/ocrmypdf/_graft.py
+Upstream file SHA256: 5aa27db7f86561e41bac9ab4dd9d90c0565048d4575a6ab697c63565413eed44
+Retrieved: 2026-11-30
+The extracted functions are unmodified; application imports and packaging were changed.

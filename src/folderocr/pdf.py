@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+import io
+import json
+import math
+import os
+import zlib
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pikepdf
+import pymupdf as fitz
+from PIL import Image, ImageOps, ImageSequence
+
+from .config import Profile
+from .vendor.invisible_text import strip_invisible_text
+
+
+def image_to_pdf(source: Path, destination: Path, default_dpi: int):
+    doc = fitz.open()
+    with Image.open(source) as image:
+        for frame in ImageSequence.Iterator(image):
+            original = frame.copy()
+            oriented = ImageOps.exif_transpose(original)
+            dpi = frame.info.get("dpi", (default_dpi, default_dpi))
+            if not isinstance(dpi, (tuple, list)):
+                dpi = (dpi, dpi)
+            dpi = [float(x) if 72 <= float(x) <= 1200 else default_dpi for x in dpi]
+            if oriented.mode not in {"RGB", "L", "1"}:
+                if "A" in oriented.getbands():
+                    background = Image.new("RGB", oriented.size, "white")
+                    background.paste(oriented, mask=oriented.getchannel("A"))
+                    oriented = background
+                else:
+                    oriented = oriented.convert("RGB")
+            stream = io.BytesIO(); oriented.save(stream, format="PNG")
+            # JPEG with ordinary orientation can be embedded without re-encoding.
+            payload = source.read_bytes() if source.suffix.lower() in {".jpg", ".jpeg"} and image.getexif().get(274, 1) == 1 else stream.getvalue()
+            page = doc.new_page(width=oriented.width * 72 / dpi[0], height=oriented.height * 72 / dpi[1])
+            page.insert_image(page.rect, stream=payload)
+    doc.save(destination, deflate=True)
+    doc.close()
+
+
+def prepare_pdf(source: Path, destination: Path, profile: Profile, image_dpi: int):
+    normalized = destination.with_name("normalized.pdf")
+    if source.suffix.lower() == ".pdf":
+        import shutil
+        shutil.copyfile(source, normalized)
+    else:
+        image_to_pdf(source, normalized, image_dpi)
+    with pikepdf.open(normalized) as pdf:
+        if pdf.is_encrypted:
+            raise ValueError("Encrypted PDFs must be decrypted before ingestion")
+        if not len(pdf.pages):
+            raise ValueError("The PDF has no pages")
+        if profile.existing_text == "replace":
+            for page in pdf.pages:
+                strip_invisible_text(pdf, page)
+            # An Adobe search index describes the old text and must not survive.
+            try:
+                del pdf.Root.PieceInfo.SearchIndex
+            except (AttributeError, KeyError):
+                pass
+        pdf.save(destination, compress_streams=False, stream_decode_level=pikepdf.StreamDecodeLevel.none)
+    return normalized
+
+
+def span_quad(span):
+    x0, y0, x1, y1 = span["bbox"]
+    u = np.asarray(span["dir"], dtype=float)
+    v = np.array([-u[1], u[0]])
+    corners = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+    a, b = corners @ u, corners @ v
+    return [list(u * a.min() + v * b.min()), list(u * a.max() + v * b.min()),
+            list(u * a.max() + v * b.max()), list(u * a.min() + v * b.max())]
+
+
+def native_lines(page, include_hidden=False):
+    lines, seen = [], set()
+    for span in page.get_texttrace():
+        hidden = span["type"] == 3 or span.get("opacity", 1) == 0
+        if hidden and not include_hidden:
+            continue
+        text = "".join(chr(char[0]) for char in span["chars"] if 0 <= char[0] <= 0x10ffff)
+        key = (text, tuple(round(v, 2) for v in span["bbox"]))
+        if not text.strip() or key in seen:
+            continue
+        seen.add(key)
+        lines.append({"text": text, "quad": span_quad(span), "confidence": None,
+                      "origin": "existing_ocr" if hidden else "native"})
+    return lines
+
+
+def affine(quad, matrix):
+    points = np.asarray(quad, dtype=float)
+    return (np.column_stack([points, np.ones(len(points))]) @ np.asarray(matrix).T)[:, :2].tolist()
+
+
+def rotation_transform(width, height, angle):
+    matrix = np.eye(3)
+    matrix[:2] = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
+    corners = np.asarray(affine([[0, 0], [width, 0], [width, height], [0, height]], matrix))
+    low, high = corners.min(axis=0), corners.max(axis=0)
+    matrix[0, 2] -= low[0]; matrix[1, 2] -= low[1]
+    return matrix, (float(high[0] - low[0]), float(high[1] - low[1]))
+
+
+def raster_for_ocr(page, profile: Profile, mask_lines=()):
+    pix = page.get_pixmap(dpi=profile.ocr_dpi, colorspace=fitz.csRGB, alpha=False)
+    image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)[:, :, ::-1].copy()
+    scale = np.diag([pix.width / page.rect.width, pix.height / page.rect.height, 1.0])
+    for line in mask_lines:
+        polygon = np.asarray(affine(line["quad"], scale), dtype=np.int32)
+        cv2.fillPoly(image, [polygon], (255, 255, 255))
+    angle = 0.0
+    if profile.deskew != "off":
+        angle = profile.deskew_angle
+        if angle is None:
+            from deskew import determine_skew
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            if max(gray.shape) > 1500:
+                gray = cv2.resize(gray, None, fx=1500 / max(gray.shape), fy=1500 / max(gray.shape))
+            value = determine_skew(gray, min_angle=-5, max_angle=5)
+            angle = float(value) if value is not None and abs(value) <= 5 else 0.0
+        if abs(angle) > .01:
+            rotation, size = rotation_transform(pix.width, pix.height, angle)
+            image = cv2.warpAffine(image, rotation[:2], (math.ceil(size[0]), math.ceil(size[1])), borderValue=(255, 255, 255))
+            scale = rotation @ scale
+    return image, np.linalg.inv(scale), float(angle or 0)
+
+
+def fonts():
+    path = Path(__file__).parent / "fonts/NotoSans-Regular.ttf"
+    return (fitz.Font(fontfile=str(path)) if path.exists() else fitz.Font("helv"), fitz.Font("cjk"))
+
+
+def add_text(page, lines, invisible=True):
+    primary, fallback = fonts()
+    inserted = set()
+    for line in lines:
+        text = line["text"].replace("\n", " ").replace("\r", " ").strip()
+        if not text:
+            continue
+        quad = np.asarray(line["quad"], dtype=float)
+        along, down = quad[1] - quad[0], quad[3] - quad[0]
+        width, height = np.linalg.norm(along), np.linalg.norm(down)
+        if width < .1 or height < .1 or not np.isfinite(quad).all():
+            continue
+        u, v = along / width, down / height
+        font = primary if all(ord(char) < 256 and primary.has_glyph(ord(char)) for char in text) else fallback
+        name = "OCRLatin" if font is primary else "OCRUnicode"
+        if name not in inserted:
+            page.insert_font(fontname=name, fontbuffer=font.buffer, set_simple=font is primary)
+            inserted.add(name)
+        size = height / (font.ascender - font.descender)
+        sx = width / max(font.text_length(text, fontsize=size), .01)
+        point = fitz.Point(*(quad[0] + v * size * font.ascender))
+        matrix = fitz.Matrix(u[0] * sx, -u[1] * sx, -v[0], v[1], 0, 0)
+        page.insert_text(point, text, fontname=name, fontsize=size, morph=(point, matrix), render_mode=3 if invisible else 0)
+
+
+def output_page(source, index, record, profile: Profile):
+    doc = fitz.open()
+    page = source[index]
+    angle = record["deskew_angle"] if profile.deskew == "output" else 0
+    if profile.existing_text == "rebuild":
+        dpi = profile.output_dpi or profile.ocr_dpi
+        pix = page.get_pixmap(dpi=dpi, colorspace=fitz.csRGB, alpha=False)
+        target = doc.new_page(width=page.rect.width, height=page.rect.height)
+        target.insert_image(target.rect, pixmap=pix)
+        if angle:
+            original = doc; doc = fitz.open()
+            _, size = rotation_transform(page.rect.width, page.rect.height, angle)
+            target = doc.new_page(width=size[0], height=size[1])
+            target.show_pdf_page(target.rect, original, 0, rotate=angle)
+            original.close()
+    elif angle:
+        _, size = rotation_transform(page.rect.width, page.rect.height, angle)
+        target = doc.new_page(width=size[0], height=size[1])
+        target.show_pdf_page(target.rect, source, index, rotate=angle)
+        # Arbitrary page rotation also moves link hot areas.
+        for link in page.get_links():
+            if link.get("kind") == fitz.LINK_URI:
+                matrix, _ = rotation_transform(page.rect.width, page.rect.height, angle)
+                rect = fitz.Rect(link["from"])
+                transformed = affine([[rect.x0, rect.y0], [rect.x1, rect.y1]], matrix)
+                target.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(*transformed[0], *transformed[1]).normalize(), "uri": link["uri"]})
+    else:
+        doc.insert_pdf(source, from_page=index, to_page=index)
+    add_text(doc[0], record["added_lines"])
+    return doc
+
+
+def _packed4(values):
+    values = np.asarray(values, dtype=np.uint8)
+    if values.shape[1] % 2:
+        values = np.pad(values, ((0, 0), (0, 1)))
+    return ((values[:, ::2] << 4) | values[:, 1::2]).tobytes()
+
+
+def _replace_image(pdf, obj, image, profile):
+    from pikepdf import Name, Array, String, Dictionary
+    mode = profile.color
+    if mode == "rgb": image = image.convert("RGB")
+    elif mode in {"gray8", "gray4"}: image = image.convert("L")
+    elif mode in {"palette16", "palette256"}:
+        image = image.convert("RGB").quantize(colors=16 if mode == "palette16" else 256,
+            dither=Image.Dither.FLOYDSTEINBERG if profile.dither else Image.Dither.NONE)
+    elif mode == "bilevel":
+        image = image.convert("L")
+        image = image.convert("1", dither=Image.Dither.FLOYDSTEINBERG) if profile.dither else image.point(lambda x: 255 if x > profile.threshold else 0, mode="1")
+    if image.mode not in {"RGB", "L", "P", "1"}:
+        image = image.convert("RGB")
+    codec = profile.codec
+    if codec == "auto": codec = "g4" if image.mode == "1" else "flate"
+    bpc = 8
+    cs = Name.DeviceRGB if image.mode == "RGB" else Name.DeviceGray
+    if codec == "jpeg":
+        if image.mode not in {"RGB", "L"}:
+            raise ValueError("JPEG requires an RGB or 8-bit grayscale image")
+        buf = io.BytesIO(); image.save(buf, format="JPEG", quality=profile.jpeg_quality,
+            subsampling={"444": 0, "422": 1, "420": 2}[profile.jpeg_subsampling], optimize=True)
+        raw, filter_name, parms = buf.getvalue(), Name.DCTDecode, None
+    elif codec == "g4":
+        if image.mode != "1": raise ValueError("Group 4 requires bilevel images")
+        import img2pdf
+        buf = io.BytesIO(); image.save(buf, format="TIFF", compression="group4")
+        with pikepdf.open(io.BytesIO(img2pdf.convert(buf.getvalue()))) as encoded:
+            foreign = next(iter(encoded.pages[0].images.values()))
+            raw = foreign.read_raw_bytes()
+            p = foreign.get("/DecodeParms", {})
+            if isinstance(p, pikepdf.Array): p = p[0]
+            parms = Dictionary({str(k): v for k, v in p.items()})
+        filter_name, bpc = Name.CCITTFaxDecode, 1
+    else:
+        if mode == "gray4":
+            bpc = 4
+            levels = image.quantize(colors=16, dither=Image.Dither.FLOYDSTEINBERG).convert("L") if profile.dither else image
+            raw = _packed4(np.rint(np.asarray(levels, dtype=float) / 17).astype(np.uint8))
+        elif image.mode == "P":
+            colors = 16 if mode == "palette16" else 256
+            bpc = 4 if colors == 16 else 8
+            cs = Array([Name.Indexed, Name.DeviceRGB, colors - 1, String(bytes(image.getpalette()[:colors * 3]))])
+            raw = _packed4(np.asarray(image)) if bpc == 4 else image.tobytes()
+        elif image.mode == "1": bpc, raw = 1, image.tobytes()
+        else: raw = image.tobytes()
+        raw, filter_name, parms = zlib.compress(raw, profile.flate_level), Name.FlateDecode, None
+    for key in ("/Decode", "/DecodeParms", "/SMask", "/Mask"):
+        if key in obj: del obj[key]
+    obj.write(raw, filter=filter_name, decode_parms=parms)
+    obj.Width, obj.Height, obj.BitsPerComponent, obj.ColorSpace = image.width, image.height, bpc, cs
+
+
+def optimize_images(source: Path, destination: Path, profile: Profile):
+    if profile.image_mode == "preserve":
+        import shutil
+        shutil.copyfile(source, destination)
+        return
+    scales = {}
+    if profile.image_mode == "custom" and profile.output_dpi:
+        with fitz.open(source) as doc:
+            for page in doc:
+                for info in page.get_image_info(xrefs=True):
+                    a, b, c, d, _, _ = info["transform"]
+                    scale = min(1., max(profile.output_dpi * math.hypot(a, b) / (72 * info["width"]),
+                                        profile.output_dpi * math.hypot(c, d) / (72 * info["height"])))
+                    scales[info["xref"]] = max(scales.get(info["xref"], 0), scale)
+    with pikepdf.open(source) as pdf:
+        if profile.image_mode == "custom":
+            for obj in pdf.objects:
+                if not isinstance(obj, pikepdf.Stream) or obj.get("/Subtype") != pikepdf.Name.Image:
+                    continue
+                scale = scales.get(obj.objgen[0], 1.)
+                if obj.get("/ImageMask", False):
+                    if scale < .999:
+                        raise ValueError("Downsampling a stencil image mask is unsupported; preserve resolution or use explicit Rebuild pages")
+                    continue
+                if "/SMask" in obj or "/Mask" in obj:
+                    raise ValueError("This image uses transparency/masking. Use Preserve images or explicit Rebuild pages for this document")
+                try:
+                    image = pikepdf.PdfImage(obj).as_pil_image()
+                    if scale < .999:
+                        image = image.resize((max(1, math.ceil(image.width * scale)), max(1, math.ceil(image.height * scale))), Image.Resampling.LANCZOS)
+                    _replace_image(pdf, obj, image, profile)
+                except Exception as error:
+                    raise ValueError(f"Cannot transform embedded image {obj.objgen[0]}: {error}") from error
+        pdf.save(destination, compress_streams=True, recompress_flate=True,
+                 object_stream_mode=pikepdf.ObjectStreamMode.generate)
+
+
+def image_hashes(doc):
+    import hashlib
+    references = set()
+    for page in doc:
+        for image in page.get_images(full=True):
+            references.add(image[0])
+            if image[1]: references.add(image[1])
+    return {hashlib.sha256(doc.xref_stream_raw(x)).hexdigest() for x in references if x}

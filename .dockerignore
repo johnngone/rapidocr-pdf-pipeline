@@ -1,0 +1,15 @@
+**
+!pyproject.toml
+!requirements/
+!requirements/**
+!src/
+!src/**
+!tools/
+!tools/prepare_models.py
+!docker/
+!docker/entrypoint.sh
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+**/__pycache__/**
+**/*.pyc
+**/*.egg-info/**

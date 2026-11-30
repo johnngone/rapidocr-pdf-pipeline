@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>rapidocr-pdf-pipeline</Name>
+  <Repository>ghcr.io/johnngone/rapidocr-pdf-pipeline:0.1.0</Repository>
+  <Registry>https://ghcr.io/johnngone/rapidocr-pdf-pipeline</Registry>
+  <Network>bridge</Network><Privileged>false</Privileged>
+  <Support>https://github.com/johnngone/rapidocr-pdf-pipeline/issues</Support>
+  <Project>https://github.com/johnngone/rapidocr-pdf-pipeline</Project>
+  <Overview>Local watched-folder OCR with searchable PDFs, verified original archiving, image processing and a lightweight dashboard. CPU works by default. GPU exposure requires the NVIDIA Driver plugin and --runtime=nvidia in Extra Parameters; select processing in the dashboard. Start with copies in test folders.</Overview>
+  <Category>Productivity: Tools:</Category><WebUI>http://[IP]:[PORT:8080]</WebUI><TemplateURL>https://raw.githubusercontent.com/johnngone/rapidocr-pdf-pipeline/main/unraid/rapidocr-pdf-pipeline.xml</TemplateURL>
+  <Config Name="Dashboard" Target="8080" Default="8080" Mode="tcp" Description="Dashboard port" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Input" Target="/input" Default="" Mode="rw" Description="Select input folder" Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="OCR output" Target="/output" Default="" Mode="rw" Description="Select searchable PDF and sidecar folder" Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Originals" Target="/originals" Default="" Mode="rw" Description="Select archived original folder" Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Data" Target="/data" Default="" Mode="rw" Description="Select local appdata folder for SQLite and work files" Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="User ID" Target="PUID" Default="99" Mode="" Description="UID with write access to all four folders" Type="Variable" Display="always" Required="true" Mask="false">99</Config>
+  <Config Name="Group ID" Target="PGID" Default="100" Mode="" Description="Group ID" Type="Variable" Display="always" Required="true" Mask="false">100</Config>
+  <Config Name="Timezone" Target="TZ" Default="UTC" Mode="" Description="Timezone" Type="Variable" Display="always" Required="true" Mask="false">UTC</Config>
+  <Config Name="GPU visibility" Target="NVIDIA_VISIBLE_DEVICES" Default="void" Mode="" Description="void for CPU; all or a GPU UUID with NVIDIA runtime enabled" Type="Variable" Display="advanced" Required="false" Mask="false">void</Config>
+  <Config Name="GPU capabilities" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,utility" Mode="" Description="NVIDIA runtime capabilities" Type="Variable" Display="advanced" Required="false" Mask="false">compute,utility</Config>
+</Container>

@@ -1,0 +1,82 @@
+name: Release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  validate:
+    uses: ./.github/workflows/ci.yaml
+  publish:
+    needs: validate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, re, tomllib
+          tag = os.environ['TAG']
+          assert re.fullmatch(r'v\d+\.\d+\.\d+', tag), 'Use a stable semantic version'
+          version = tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version']
+          assert tag == 'v' + version, 'Tag and package version must match'
+          assert f'__version__ = "{version}"' in pathlib.Path('src/folderocr/__init__.py').read_text()
+          PY
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Refuse to replace a published version
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          if docker manifest inspect ghcr.io/johnngone/rapidocr-pdf-pipeline:${VERSION#v} >/dev/null 2>&1; then
+            echo 'This version already exists; increment the version.' >&2
+            exit 1
+          fi
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/johnngone/rapidocr-pdf-pipeline
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=long
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            REVISION=${{ github.sha }}
+          provenance: mode=min
+          sbom: true
+          cache-from: type=gha
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir release
+          cp compose.yaml unraid/rapidocr-pdf-pipeline.xml release/
+          printf 'ghcr.io/johnngone/rapidocr-pdf-pipeline@%s\n' "$DIGEST" > release/image-digest.txt
+          cd release
+          sha256sum compose.yaml rapidocr-pdf-pipeline.xml image-digest.txt > SHA256SUMS
+          cd ..
+          gh release create "$TAG" release/* --title "$TAG" --generate-notes --notes-file RELEASE_NOTES.md

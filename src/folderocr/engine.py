@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import json
+from pathlib import Path
+
+import numpy as np
+
+from .config import Profile, Resources
+
+
+class GPUError(RuntimeError):
+    pass
+
+
+def model_status(directory: Path, verify=False):
+    manifest = json.loads((Path(__file__).parent / "models/manifest.json").read_text())
+    checks = {}
+    for name, metadata in manifest.items():
+        path = directory / name
+        checks[name] = path.exists() and path.stat().st_size == metadata["bytes"]
+        if verify and checks[name]:
+            checks[name] = hashlib.sha256(path.read_bytes()).hexdigest() == metadata["sha256"]
+    return checks
+
+
+class Engine:
+    def __init__(self, profile: Profile, resources: Resources, models: Path, device: str):
+        from rapidocr import RapidOCR, ModelType
+
+        class TracedRapidOCR(RapidOCR):
+            def run_ocr_steps(self, img, op_record):
+                result = super().run_ocr_steps(img, op_record)
+                _, cls, rec, _ = result
+                self.crop_flips = []
+                if rec.txts is not None:
+                    for i, (text, score) in enumerate(zip(rec.txts, rec.scores)):
+                        if text.strip() and float(score) >= float(self.cfg.Global.text_score):
+                            angle, confidence = cls.cls_res[i] if cls.cls_res is not None else ("0", 0)
+                            self.crop_flips.append(angle == "180" and float(confidence) > float(self.cfg.Cls.cls_thresh))
+                return result
+
+        names = [f"PP-OCRv6_{part}_{profile.model}.onnx" for part in ("det", "rec")]
+        names.append("ch_ppocr_mobile_v2.0_cls_mobile.onnx")
+        manifest = json.loads((Path(__file__).parent / "models/manifest.json").read_text())
+        for name in names:
+            path = models / name
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != manifest[name]["sha256"]:
+                raise RuntimeError(f"Missing or invalid bundled model: {name}. Run tools/prepare_models.py during setup/build.")
+        params = {"Global.log_level": "warning", "Global.text_score": profile.confidence,
+                  "Global.max_side_len": profile.recognition_max_side, "Global.use_cls": profile.orientation,
+                  "Det.model_type": ModelType.SMALL if profile.model == "small" else ModelType.MEDIUM,
+                  "Rec.model_type": ModelType.SMALL if profile.model == "small" else ModelType.MEDIUM,
+                  "Det.model_path": str(models / names[0]), "Rec.model_path": str(models / names[1]),
+                  "Cls.model_path": str(models / names[2]), "Det.limit_side_len": profile.detection_size,
+                  "Det.limit_type": profile.detection_limit, "Rec.rec_batch_num": resources.recognition_batch,
+                  "EngineConfig.onnxruntime.intra_op_num_threads": resources.cpu_threads,
+                  "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+                  "EngineConfig.onnxruntime.use_cuda": device == "gpu"}
+        if device == "gpu":
+            import onnxruntime as ort
+            if "CUDAExecutionProvider" not in ort.get_available_providers():
+                raise GPUError("CUDAExecutionProvider is unavailable in this worker environment")
+            params.update({"EngineConfig.onnxruntime.cuda_ep_cfg.device_id": resources.gpu_device,
+                           "EngineConfig.onnxruntime.cuda_ep_cfg.gpu_mem_limit": resources.gpu_memory_mb * 1024 * 1024,
+                           "EngineConfig.onnxruntime.cuda_ep_cfg.cudnn_conv_algo_search": "HEURISTIC",
+                           "EngineConfig.onnxruntime.cuda_ep_cfg.cudnn_conv_use_max_workspace": "0"})
+        try:
+            self.ocr = TracedRapidOCR(params=params)
+            # Initialization must include inference; provider discovery alone
+            # does not establish that CUDA DLLs/kernels can execute.
+            import cv2
+            sample = np.full((160, 760, 3), 255, np.uint8)
+            cv2.putText(sample, "GPU OCR SELF TEST 123", (12, 105), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 3)
+            self.ocr(sample)
+            self.providers = self._providers()
+            if device == "gpu" and not any("CUDAExecutionProvider" in value for value in self.providers):
+                raise GPUError("CUDA initialization silently fell back to CPU")
+        except Exception as error:
+            if device == "gpu":
+                raise GPUError(str(error)) from error
+            raise
+        self.device = device
+        self.metadata = {"rapidocr": importlib.metadata.version("rapidocr"),
+                         "onnxruntime": importlib.metadata.version("onnxruntime-gpu" if device == "gpu" else "onnxruntime"),
+                         "device": device, "providers": self.providers,
+                         "models": {name: manifest[name]["sha256"] for name in names}}
+
+    def _providers(self):
+        import onnxruntime as ort
+        found = []
+        seen = set()
+        def visit(obj, depth=0):
+            if id(obj) in seen or depth > 5:
+                return
+            seen.add(id(obj))
+            if isinstance(obj, ort.InferenceSession):
+                found.append(obj.get_providers()); return
+            if hasattr(obj, "__dict__"):
+                for value in vars(obj).values():
+                    if not isinstance(value, (str, int, float, bool, np.ndarray, type(None))):
+                        visit(value, depth + 1)
+        visit(self.ocr)
+        return found
+
+    def recognize(self, image):
+        try:
+            result = self.ocr(image)
+        except Exception as error:
+            if self.device == "gpu":
+                raise GPUError(str(error)) from error
+            raise
+        if result.boxes is None or result.txts is None:
+            return []
+        lines = []
+        for i, (quad, text, score) in enumerate(zip(result.boxes, result.txts, result.scores)):
+            q = np.asarray(quad, dtype=float)
+            width = max(np.linalg.norm(q[1] - q[0]), np.linalg.norm(q[2] - q[3]))
+            height = max(np.linalg.norm(q[3] - q[0]), np.linalg.norm(q[2] - q[1]))
+            if height >= 1.5 * width:
+                q = np.roll(q, -1, axis=0)
+            if i < len(self.ocr.crop_flips) and self.ocr.crop_flips[i]:
+                q = np.roll(q, -2, axis=0)
+            lines.append({"text": str(text), "confidence": float(score), "quad": q.tolist(), "origin": "ocr"})
+        return lines

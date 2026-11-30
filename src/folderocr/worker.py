@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import time
+import traceback
+from pathlib import Path
+
+from .config import Paths, Profile, Resources
+from .db import Database
+from .files import atomic_json, fingerprint, publish, sha256, sync_dir, verified_copy
+
+
+class Cancelled(Exception):
+    pass
+
+
+class InputChanged(Exception):
+    pass
+
+
+def _cancel(db, job_id):
+    if db.get(job_id)["cancel_requested"]:
+        raise Cancelled("Cancelled by user")
+
+
+def _log(paths, job_id, message):
+    with (paths.data / "logs" / f"{job_id}.log").open("a", encoding="utf-8") as stream:
+        stream.write(time.strftime("%Y-%m-%dT%H:%M:%S%z ") + message + "\n")
+
+
+def archive_job(db, paths, job_id, work):
+    job = db.get(job_id)
+    db.update(job_id, state="archiving", stage="Archiving original", error=None)
+    snapshot = work / ("source" + Path(job["source"]).suffix.lower())
+    archive = Path(job["archive"])
+    if not job["reprocess"]:
+        if not archive.exists():
+            verified_copy(snapshot, archive, job["source_hash"])
+        if sha256(archive) != job["source_hash"]:
+            raise IOError("Archived original failed hash verification")
+        source = Path(job["source"])
+        if source.exists():
+            if fingerprint(source) == job["fingerprint"] and sha256(source) == job["source_hash"]:
+                source.unlink(); sync_dir(source.parent)
+            else:
+                warnings = list(job["warnings"])
+                warnings.append("Input changed while processing; its newer version was left in the input folder")
+                db.update(job_id, warnings=warnings)
+    elif not archive.exists() or sha256(archive) != job["source_hash"]:
+        raise IOError("Original used for reprocessing changed or disappeared")
+    # Recheck every published artifact before completion (also on restart).
+    for kind, expected in job["published_hashes"].items():
+        if sha256(Path(job["outputs"][kind])) != expected:
+            raise IOError(f"Published {kind} changed before finalization")
+    db.update(job_id, state="completed", stage="Completed", error=None, finished=time.time(), page=job["total_pages"])
+    _log(paths, job_id, "Completed; original SHA-256 verified")
+    # Only task-owned intermediate files are removed; checkpoint JSON remains.
+    cleanup_work(work)
+
+
+def cleanup_work(work):
+    for path in work.iterdir():
+        if path.is_file() and (path.suffix == ".pdf" or path.name.startswith("source.")):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # A live PDF handle on Windows is retried after close.
+
+
+def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
+    db = Database(paths.data / "state.sqlite3")
+    job = db.get(job_id)
+    if not job:
+        raise ValueError("Unknown job")
+    profile, resources = Profile.model_validate(job["profile"]), Resources.model_validate(job["resources"])
+    # Apply numerical library limits before importing the PDF/OCR stack.
+    for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[name] = str(resources.cpu_threads)
+    import numpy as np
+    import pymupdf as fitz
+    from .engine import Engine
+    from .gpu import GPUClient
+    from .pdf import add_text, affine, image_hashes, native_lines, optimize_images, output_page, prepare_pdf, raster_for_ocr, rotation_transform
+    work = paths.work / job_id
+    work.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
+    previous_elapsed = float(job.get("elapsed", 0))
+    def update(**values):
+        values["elapsed"] = previous_elapsed + time.perf_counter() - started
+        return db.update(job_id, **values)
+    _cancel(db, job_id)
+    # Saving/publishing and archiving are restartable without invoking OCR.
+    if job.get("ready_outputs"):
+        archive_job(db, paths, job_id, work)
+        return
+    manifest_path = work / "publication.json"
+    if manifest_path.exists():
+        publication = json.loads(manifest_path.read_text())
+        for kind, target in job["outputs"].items():
+            destination, temporary = Path(target), Path(publication["parts"][kind])
+            if destination.exists():
+                if sha256(destination) != publication["hashes"][kind]:
+                    raise FileExistsError(f"Publication target changed: {destination}")
+            else:
+                publish(temporary, destination)
+        update(ready_outputs=True, published_hashes=publication["hashes"])
+        archive_job(db, paths, job_id, work)
+        return
+    update(state="staging", stage="Making verified input snapshot", error=None, actual_device=device, started=job.get("started", time.time()))
+    snapshot = work / ("source" + Path(job["source"]).suffix.lower())
+    if not snapshot.exists() or not job.get("source_hash") or sha256(snapshot) != job["source_hash"]:
+        source = Path(job["source"])
+        if fingerprint(source) != job["fingerprint"]:
+            raise InputChanged("Input changed before staging completed")
+        required = max(job["minimum_free_mb"] * 1024 * 1024, source.stat().st_size * 4)
+        for directory in (paths.data, paths.output, paths.originals):
+            if shutil.disk_usage(directory).free < required:
+                raise OSError(f"Insufficient free space in {directory}; need at least {required // 1048576} MiB")
+        expected = sha256(source)
+        snapshot.unlink(missing_ok=True)
+        verified_copy(source, snapshot, expected)
+        if fingerprint(source) != job["fingerprint"] or sha256(source) != expected:
+            snapshot.unlink(missing_ok=True)
+            raise InputChanged("Input changed while copying; waiting for a stable version")
+        job = update(source_hash=expected, source_bytes=source.stat().st_size)
+    job = db.reserve(job_id, paths.output, paths.originals)
+    _cancel(db, job_id)
+    cleaned = work / "cleaned.pdf"
+    prepared = work / "prepared.json"
+    if not prepared.exists() or not cleaned.exists():
+        update(stage="Inspecting PDF and existing text")
+        normalized = prepare_pdf(snapshot, cleaned, profile, job["image_dpi"])
+        atomic_json(prepared, {"source_hash": job["source_hash"], "cleaned_hash": sha256(cleaned)})
+    else:
+        meta = json.loads(prepared.read_text())
+        if meta["source_hash"] != job["source_hash"] or sha256(cleaned) != meta["cleaned_hash"]:
+            raise IOError("Prepared input checkpoint failed integrity verification")
+    doc = fitz.open(cleaned)
+    update(state="processing", stage="Preparing page processing", total_pages=len(doc))
+    records, warnings = [], list(job["warnings"])
+    engine = None
+    try:
+        for index, page in enumerate(doc):
+            _cancel(db, job_id)
+            number = index + 1
+            checkpoint, page_pdf = work / f"page-{number:06}.json", work / f"page-{number:06}.pdf"
+            if checkpoint.exists() and page_pdf.exists():
+                record = json.loads(checkpoint.read_text(encoding="utf-8"))
+                if sha256(page_pdf) == record["pdf_sha256"]:
+                    records.append(record)
+                    update(page=number, completed_pages=number, stage=f"Recovered page {number}/{len(doc)}")
+                    continue
+            update(page=number, stage=f"OCR page {number}/{len(doc)}")
+            timer = time.perf_counter()
+            page.remove_rotation()
+            existing = native_lines(page, include_hidden=True)
+            retained = [line for line in existing if line["origin"] == "existing_ocr"]
+            if retained and profile.existing_text == "replace":
+                warnings.append(f"Page {number}: retained interleaved hidden text to preserve native text positioning")
+            skip = profile.existing_text == "skip" and bool(page.get_text().strip())
+            # Native-only digital pages already have their text. Mixed pages
+            # mask existing text only in the OCR working image.
+            if profile.existing_text != "rebuild" and existing and not page.get_images():
+                skip = True
+            if profile.existing_text == "rebuild":
+                existing = []
+            ocr_lines, ocr_seconds, render_seconds, angle = [], 0., 0., 0.
+            metadata = {"device": "not-needed", "models": {}}
+            if not skip:
+                begin = time.perf_counter()
+                image, inverse, angle = raster_for_ocr(page, profile, existing)
+                render_seconds = time.perf_counter() - begin
+                if engine is None:
+                    update(stage="Loading models and running device self-test")
+                    begin = time.perf_counter()
+                    engine = engine_factory(profile, resources, paths.models, device) if engine_factory else (
+                        GPUClient(profile, resources, paths) if device == "gpu" else Engine(profile, resources, paths.models, "cpu"))
+                    update(model_initialization_seconds=time.perf_counter() - begin, runtime=engine.metadata, stage=f"OCR page {number}/{len(doc)}")
+                begin = time.perf_counter()
+                ocr_lines = engine.recognize(image)
+                ocr_seconds = time.perf_counter() - begin
+                del image
+                metadata = engine.metadata
+                for line in ocr_lines:
+                    line["quad"] = affine(line["quad"], inverse)
+            elif profile.deskew != "off":
+                image, inverse, angle = raster_for_ocr(page, profile, ())
+                del image
+            if not existing and not ocr_lines:
+                warnings.append(f"Page {number}: no text recognized")
+            matrix, size = rotation_transform(page.rect.width, page.rect.height, angle if profile.deskew == "output" else 0)
+            lines = existing + ocr_lines
+            for line in lines:
+                line["source_quad"] = line["quad"]
+                line["quad"] = affine(line["quad"], matrix)
+            record = {"page": number, "source_size_pt": [page.rect.width, page.rect.height], "size_pt": list(size),
+                      "deskew_angle": angle, "source_to_output": matrix.tolist(), "lines": lines, "added_lines": ocr_lines,
+                      "ocr_seconds": ocr_seconds, "render_seconds": render_seconds, "device": metadata,
+                      "skipped_existing_text": skip, "line_count": len(lines), "characters": sum(len(line["text"]) for line in lines)}
+            completed = output_page(doc, index, record, profile)
+            temporary = page_pdf.with_name(page_pdf.stem + ".tmp.pdf")
+            completed.subset_fonts(); completed.save(temporary, garbage=4, deflate=False); completed.close()
+            os.replace(temporary, page_pdf)
+            record["pdf_sha256"] = sha256(page_pdf)
+            record["processing_seconds"] = time.perf_counter() - timer
+            atomic_json(checkpoint, record)
+            records.append(record)
+            update(completed_pages=number, warnings=list(dict.fromkeys(warnings)),
+                   ocr_seconds=sum(p["ocr_seconds"] for p in records),
+                   stage=f"Finished page {number}/{len(doc)}")
+        _cancel(db, job_id)
+        update(state="verifying", stage="Assembling and optimizing PDF")
+        assembled = work / "assembled.pdf"
+        merged = fitz.open()
+        for index in range(len(doc)):
+            with fitz.open(work / f"page-{index + 1:06}.pdf") as part:
+                merged.insert_pdf(part)
+        with fitz.open(work / "normalized.pdf") as raw:
+            merged.set_metadata(raw.metadata)
+            try: merged.set_toc(raw.get_toc(simple=False))
+            except Exception: warnings.append("Original table of contents could not be transferred")
+        merged.save(assembled, garbage=4, deflate=False); merged.close()
+        ready = work / "ready.pdf"
+        optimize_images(assembled, ready, profile)
+        _cancel(db, job_id)
+        update(stage="Verifying PDF integrity and text layer")
+        with fitz.open(ready) as final:
+            if len(final) != len(doc):
+                raise IOError("Output page count differs from input")
+            for index, record in enumerate(records):
+                if record["lines"] and not final[index].get_text().strip():
+                    raise IOError(f"Output page {index + 1} has no extractable text")
+            if profile.image_mode == "preserve" and profile.existing_text != "rebuild":
+                with fitz.open(work / "normalized.pdf") as before:
+                    if image_hashes(before) != image_hashes(final):
+                        raise IOError("Preservation verification failed: compressed image streams changed")
+        import pikepdf
+        with pikepdf.open(ready) as checked:
+            issues = checked.check_pdf_syntax()
+            if issues: warnings.extend("PDF check: " + text for text in issues)
+        job = db.get(job_id)
+        report = {"version": 1, "job_id": job_id, "source_name": job["relative"], "source_sha256": job["source_hash"],
+                  "profile": job["profile"], "requested_resources": job["resources"], "actual_device": device,
+                  "fallback_reason": job.get("fallback_reason"), "units": "PDF points, top-left origin, one-based pages",
+                  "quad_order": "reading-oriented top-left, top-right, bottom-right, bottom-left",
+                  "pages": records, "warnings": list(dict.fromkeys(warnings)),
+                  "timing": {"ocr_seconds": sum(p["ocr_seconds"] for p in records), "processing_seconds": previous_elapsed + time.perf_counter() - started}}
+        parts, hashes = {}, {}
+        for kind, destination in job["outputs"].items():
+            target = Path(destination); target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name("." + target.name + ".partial-" + job_id)
+            temporary.unlink(missing_ok=True)
+            if kind == "pdf":
+                with ready.open("rb") as reader, temporary.open("xb") as writer:
+                    shutil.copyfileobj(reader, writer); writer.flush(); os.fsync(writer.fileno())
+            elif kind == "text":
+                with temporary.open("x", encoding="utf-8") as writer:
+                    writer.write("\n\n".join(f"--- PDF PAGE {p['page']} ---\n" + "\n".join(line["text"] for line in p["lines"]) for p in records))
+                    writer.flush(); os.fsync(writer.fileno())
+            else:
+                atomic_json(temporary, report)
+            parts[kind], hashes[kind] = str(temporary), sha256(temporary)
+        atomic_json(manifest_path, {"parts": parts, "hashes": hashes})
+        update(state="publishing", stage="Publishing verified outputs", warnings=report["warnings"])
+        for kind, destination in job["outputs"].items():
+            publish(Path(parts[kind]), Path(destination))
+        job = update(ready_outputs=True, published_hashes=hashes, output_bytes=Path(job["outputs"]["pdf"]).stat().st_size)
+        archive_job(db, paths, job_id, work)
+        db.update(job_id, elapsed=previous_elapsed + time.perf_counter() - started)
+    finally:
+        if engine is not None and hasattr(engine, "close"):
+            engine.close()
+        doc.close()
+        if db.get(job_id)["state"] == "completed":
+            cleanup_work(work)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("job")
+    parser.add_argument("--device", choices=["cpu", "gpu"], default="cpu")
+    args = parser.parse_args()
+    paths = Paths()
+    db = Database(paths.data / "state.sqlite3")
+    try:
+        process_job(args.job, paths, args.device)
+    except Cancelled as error:
+        db.update(args.job, state="cancelled", stage="Cancelled", error=str(error))
+    except InputChanged as error:
+        db.update(args.job, state="superseded", stage="Waiting for changed input", error=str(error))
+    except Exception as error:
+        from .engine import GPUError
+        job = db.get(args.job)
+        _log(paths, args.job, traceback.format_exc())
+        if isinstance(error, GPUError) and job["resources"]["device"] == "auto":
+            db.update(args.job, state="queued", stage="GPU failed; queued on CPU", fallback_reason=str(error), force_cpu=True)
+        else:
+            db.update(args.job, state="failed", failed_stage=job["state"], stage="Failed", error=f"{type(error).__name__}: {error}")
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

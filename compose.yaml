@@ -1,0 +1,19 @@
+services:
+  ocr:
+    image: ghcr.io/johnngone/rapidocr-pdf-pipeline:0.1.0
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: UTC
+    volumes:
+      - ./folders/input:/input
+      - ./folders/output:/output
+      - ./folders/originals:/originals
+      - ./folders/data:/data
+    stop_grace_period: 30s
+    # Optional NVIDIA exposure (install NVIDIA Container Toolkit on the host):
+    # gpus: all
+    # Set NVIDIA_VISIBLE_DEVICES=all in environment when enabling GPU access.
