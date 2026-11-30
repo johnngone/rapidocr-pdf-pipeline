@@ -1,6 +1,8 @@
 const $ = (s) => document.querySelector(s);
 let state,
   profileID,
+  deleteTimer,
+  deleteDeadline = 0,
   settingsWrite = Promise.resolve(),
   refreshing = false;
 async function api(url, method = "GET", body) {
@@ -185,7 +187,10 @@ function compatibility() {
     f.querySelector("[name=deskew]").value === "off";
 }
 function loadProfile() {
+  resetDelete();
+  renameProfile(false);
   profileID = $("#profile-picker").value;
+  $("#delete-profile").disabled = Object.keys(state.profiles).length < 2;
   const groups = {
     OCR: [
       "model",
@@ -260,6 +265,24 @@ function saveSettings(changes) {
     });
   return settingsWrite;
 }
+function renameProfile(show) {
+  $("#rename-profile").hidden = show;
+  for (const id of ["rename-name", "rename-save", "rename-cancel"])
+    $("#" + id).hidden = !show;
+  $("#rename-name").disabled = !show;
+  if (show) {
+    resetDelete();
+    $("#rename-name").value = state.profiles[profileID].name;
+    $("#rename-name").focus();
+    $("#rename-name").select();
+  }
+}
+function resetDelete() {
+  clearInterval(deleteTimer);
+  deleteDeadline = 0;
+  $("#delete-profile").textContent = "Delete";
+  $("#delete-profile").classList.remove("confirming");
+}
 function setupProfiles() {
   profilesInto($("#profile-picker"));
   loadProfile();
@@ -278,6 +301,61 @@ function setupProfiles() {
   $("#save-new").onclick = () => newProfile(true);
   $("#cancel-profile").onclick = () => newProfile(false);
   $("#save-profile").onclick = () => $("#profile-form").requestSubmit();
+  $("#rename-profile").onclick = () => renameProfile(true);
+  $("#rename-cancel").onclick = () => renameProfile(false);
+  $("#rename-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $("#rename-name").value.trim();
+    if (!name) return $("#rename-name").focus();
+    $("#rename-save").disabled = true;
+    $("#profile-picker").disabled = true;
+    try {
+      const p = await api("/api/profiles/" + profileID, "PUT", {
+        ...state.profiles[profileID], name,
+      });
+      state.profiles[profileID] = p;
+      profilesInto($("#profile-picker"), profileID);
+      renameProfile(false);
+      profileChanged();
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      $("#rename-save").disabled = false;
+      $("#profile-picker").disabled = false;
+    }
+  };
+  $("#delete-profile").onclick = async () => {
+    if (Date.now() >= deleteDeadline) {
+      resetDelete();
+      renameProfile(false);
+      deleteDeadline = Date.now() + 5000;
+      $("#delete-profile").classList.add("confirming");
+      const countdown = () => {
+        const seconds = Math.ceil((deleteDeadline - Date.now()) / 1000);
+        if (seconds <= 0) return resetDelete();
+        $("#delete-profile").textContent = `Confirm delete (${seconds}s)`;
+      };
+      countdown();
+      deleteTimer = setInterval(countdown, 100);
+      return;
+    }
+    resetDelete();
+    $("#delete-profile").disabled = true;
+    $("#profile-picker").disabled = true;
+    try {
+      await settingsWrite;
+      const result = await api("/api/profiles/" + profileID, "DELETE");
+      state.profiles = result.profiles;
+      state.settings.default_profile = result.selected;
+      profilesInto($("#profile-picker"), result.selected);
+      loadProfile();
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      $("#profile-picker").disabled = false;
+      $("#delete-profile").disabled = Object.keys(state.profiles).length < 2;
+    }
+  };
   $("#profile-form").onsubmit = async (e) => {
     e.preventDefault();
     const creating = !$("#new-profile-name").hidden;

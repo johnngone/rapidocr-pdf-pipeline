@@ -8,15 +8,11 @@
   <script defer src="/static/app.js"></script>
 </head>
 <body data-view="{{ view }}">
-<header>
-  <a href="/">RapidOCR PDF Pipeline</a>
-  <nav><a href="/">Home</a><a href="/history">History</a><a href="/history?review=1">Document review</a><a href="/settings">Settings</a></nav>
-  <span id="connection">Connecting...</span>
-</header>
+{% include 'header.html' %}
 <main>
   <div id="notice" role="status"></div>
   {% if view == 'home' %}
-  <h1>Home</h1>
+  <div class="home-layout">
   <form id="upload">
     <div id="drop-zone">
       <strong>Drag and drop files here</strong>
@@ -24,8 +20,17 @@
       <span id="file-selection" role="status"></span>
     </div>
   </form>
-  <section>
-    <label class="profile-picker">Profile <select id="profile-picker"></select></label>
+  <section id="profile-panel" aria-label="Processing profile">
+    <div class="profile-actions">
+      <label class="profile-picker">Profile <select id="profile-picker"></select></label>
+      <form id="rename-form">
+        <button id="rename-profile" type="button">Rename</button>
+        <input id="rename-name" aria-label="Rename profile" maxlength="100" required hidden disabled>
+        <button id="rename-save" hidden>Save</button>
+        <button id="rename-cancel" type="button" hidden>Cancel</button>
+      </form>
+      <button id="delete-profile" type="button">Delete</button>
+    </div>
     <form id="profile-form">
       <div id="profile-fields"></div>
       <div class="actions">
@@ -37,6 +42,7 @@
       </div>
     </form>
   </section>
+  <aside id="queue-panel" aria-label="Upload and queue">
   <div class="actions">
     <button id="upload-submit" type="submit" form="upload">Upload</button>
     <progress id="upload-progress" max="100" value="0" hidden></progress>
@@ -44,12 +50,16 @@
   </div>
   {% endif %}
   {% if view != 'settings' %}
-  <div class="heading"><h2>{{ 'History' if view == 'history' else 'Queue' }}</h2><button id="pause">Pause queue</button></div>
+  <div class="heading">{% if view == 'home' %}<h2>Queue</h2>{% endif %}<button id="pause">Pause queue</button></div>
   <div id="metrics"></div>
   <div id="jobs" aria-live="polite"></div>
+  {% if view == 'home' %}
+  <footer>{% include 'footer.html' %}</footer>
+  </aside>
+  </div>
+  {% endif %}
   <dialog id="details"><button class="close" onclick="this.closest('dialog').close()">Close</button><h2>Document details</h2><pre id="detail-text"></pre><a id="log-link" target="_blank">Open worker log</a></dialog>
   {% else %}
-  <h1>Settings</h1>
   <form id="settings-form">
     <section><h2>Queue</h2><div id="settings-fields" class="fields"></div></section>
     <section><h2>Resources</h2><div id="resource-fields" class="fields"></div></section>
@@ -59,6 +69,6 @@
   <details><summary>System status</summary><div id="metrics"></div><pre id="health"></pre></details>
   {% endif %}
 </main>
-<footer><span id="version">v0.2.3</span></footer>
+{% if view != 'home' %}<footer>{% include 'footer.html' %}</footer>{% endif %}
 </body>
 </html>

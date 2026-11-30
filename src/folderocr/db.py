@@ -29,14 +29,17 @@ class Database:
                 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, kind TEXT NOT NULL, created REAL NOT NULL);
                 PRAGMA user_version=1;
             """)
-            con.execute(
+            initialized = con.execute(
                 "INSERT OR IGNORE INTO settings VALUES(1,?)",
                 (Settings().model_dump_json(),),
-            )
-            for key, value in builtin_profiles().items():
-                con.execute(
-                    "INSERT OR IGNORE INTO profiles VALUES(?,?)",
-                    (key, value.model_dump_json()),
+            ).rowcount
+            if initialized:
+                con.executemany(
+                    "INSERT INTO profiles VALUES(?,?)",
+                    [
+                        (key, value.model_dump_json())
+                        for key, value in builtin_profiles().items()
+                    ],
                 )
 
     @contextmanager
@@ -63,9 +66,11 @@ class Database:
             )
 
     def save_settings(self, settings: Settings):
-        if settings.default_profile not in self.profiles():
-            raise ValueError("Default profile does not exist")
         with self.connection(True) as con:
+            if not con.execute(
+                "SELECT 1 FROM profiles WHERE id=?", (settings.default_profile,)
+            ).fetchone():
+                raise ValueError("Default profile does not exist")
             con.execute(
                 "UPDATE settings SET body=? WHERE id=1", (settings.model_dump_json(),)
             )
@@ -90,6 +95,27 @@ class Database:
             "settings": self.settings().model_dump(),
             "profiles": self.profiles(),
         }
+
+    def delete_profile(self, key: str):
+        with self.connection(True) as con:
+            keys = [
+                row[0] for row in con.execute("SELECT id FROM profiles ORDER BY id")
+            ]
+            if key not in keys:
+                raise KeyError("Profile does not exist")
+            if len(keys) == 1:
+                raise ValueError("Keep at least one profile")
+            settings = Settings.model_validate_json(
+                con.execute("SELECT body FROM settings WHERE id=1").fetchone()[0]
+            )
+            if settings.default_profile == key:
+                settings.default_profile = next(value for value in keys if value != key)
+                con.execute(
+                    "UPDATE settings SET body=? WHERE id=1",
+                    (settings.model_dump_json(),),
+                )
+            con.execute("DELETE FROM profiles WHERE id=?", (key,))
+            return settings.default_profile
 
     def import_config(self, value):
         if set(value) != {"version", "settings", "profiles"} or value["version"] != 1:

@@ -40,7 +40,7 @@ def create_app(paths: Paths | None = None, background=True):
         yield
         service.stop()
 
-    app = FastAPI(title="PDF Folder OCR", version="0.2.3", lifespan=lifespan)
+    app = FastAPI(title="PDF Folder OCR", version="0.2.4", lifespan=lifespan)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=PACKAGE / "templates")
@@ -114,17 +114,25 @@ def create_app(paths: Paths | None = None, background=True):
     @app.get("/history", response_class=HTMLResponse)
     @app.get("/settings", response_class=HTMLResponse)
     def index(request: Request):
+        view = request.url.path.strip("/") or "home"
         return templates.TemplateResponse(
             request=request,
             name="index.html",
-            context={"view": request.url.path.strip("/") or "home"},
+            context={
+                "view": view,
+                "nav_view": "review"
+                if view == "history" and request.query_params.get("review")
+                else view,
+            },
         )
 
     @app.get("/review/{job_id}", response_class=HTMLResponse)
     def review(request: Request, job_id: str):
         job = get_job(job_id)
         return templates.TemplateResponse(
-            request=request, name="review.html", context={"job": job}
+            request=request,
+            name="review.html",
+            context={"job": job, "nav_view": "review"},
         )
 
     @app.get("/healthz")
@@ -283,6 +291,16 @@ def create_app(paths: Paths | None = None, background=True):
             )
         service.db.save_profile(profile_id, value)
         return value.model_dump()
+
+    @app.delete("/api/profiles/{profile_id}")
+    def delete_profile(profile_id: str):
+        try:
+            selected = service.db.delete_profile(profile_id)
+        except KeyError as error:
+            raise HTTPException(404, "Profile does not exist") from error
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        return {"selected": selected, "profiles": service.db.profiles()}
 
     @app.get("/api/config/export")
     def export():

@@ -1,0 +1,9 @@
+<header>
+  <strong>RapidOCR PDF Pipeline</strong>
+  <nav aria-label="Main">
+    {% for name, href, label in [('home', '/', 'Home'), ('history', '/history', 'History'), ('review', '/history?review=1', 'Document review'), ('settings', '/settings', 'Settings')] %}
+    <a href="{{ href }}"{% if nav_view == name %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% if view is defined %}<span id="connection">Connecting...</span>{% endif %}
+</header>

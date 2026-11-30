@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from folderocr.config import Profile
+from folderocr.db import Database
 from folderocr.files import contained, fingerprint, publish, sha256
 from folderocr.pdf import (
     optimize_images,
@@ -69,6 +70,32 @@ def test_profile_snapshot_duplicate_failed_suppression(paths, db):
     assert db.enqueue(Path(j["source"]), j["relative"], j["fingerprint"]) is None
     Path(j["source"]).write_bytes(b"new")
     assert db.enqueue(Path(j["source"]), j["relative"], fingerprint(Path(j["source"])))
+
+
+def test_profile_rename_delete_and_restart(paths, db):
+    job = enqueue(paths, db)
+    before = job["profile"]
+    app = create_app(paths, background=False)
+    with TestClient(app) as client:
+        profile = db.profiles()["small-standard"]
+        profile["name"] = "Renamed"
+        assert (
+            client.put("/api/profiles/small-standard", json=profile).status_code == 200
+        )
+        response = client.delete("/api/profiles/small-standard")
+        assert response.status_code == 200
+        selected = response.json()["selected"]
+        assert selected != "small-standard" and selected in db.profiles()
+        reopened = Database(db.path)
+        assert "small-standard" not in reopened.profiles()
+        assert reopened.settings().default_profile == selected
+        assert reopened.get(job["id"])["profile"] == before
+        assert client.delete("/api/profiles/missing").status_code == 404
+        for key in list(db.profiles()):
+            if key != selected:
+                assert client.delete("/api/profiles/" + key).status_code == 200
+        assert client.delete("/api/profiles/" + selected).status_code == 409
+        assert list(Database(db.path).profiles()) == [selected]
 
 
 def test_publish_never_overwrites(tmp_path):

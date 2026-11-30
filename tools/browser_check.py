@@ -89,7 +89,9 @@ def main():
                 page.screenshot(path=str(root / f"{mode}-settings.png"), full_page=True)
                 page.goto(base)
                 page.wait_for_selector("[name=ocr_dpi]")
-                assert page.get_by_role("heading", name="Home", exact=True).is_visible()
+                assert page.locator('nav [aria-current="page"]').inner_text() == "Home"
+                assert page.locator("header > a").count() == 0
+                assert page.get_by_role("heading", name="Home", exact=True).count() == 0
                 assert page.locator("[name=cpu_threads], #settings-form").count() == 0
                 page.locator("#profile-picker").select_option("small-standard")
                 original = db.profiles()["small-standard"]["ocr_dpi"]
@@ -141,6 +143,32 @@ def main():
                 page.wait_for_selector("[name=ocr_dpi]")
                 assert page.locator("#profile-picker").input_value() == saved_id
                 assert db.settings().resources.cpu_threads == 3
+                page.locator("#rename-profile").click()
+                assert page.locator("#rename-profile").is_hidden()
+                page.locator("#rename-name").fill(mode + " renamed")
+                page.locator("#rename-name").press("Enter")
+                page.wait_for_function(
+                    "name => document.querySelector('#profile-picker').selectedOptions[0].textContent === name",
+                    arg=mode + " renamed",
+                )
+                assert db.profiles()[saved_id]["name"] == mode + " renamed"
+                page.locator("#rename-profile").click()
+                page.locator("#rename-name").fill("Discard this name")
+                page.locator("#rename-cancel").click()
+                assert db.profiles()[saved_id]["name"] == mode + " renamed"
+                page.locator("#delete-profile").click()
+                assert (
+                    "Confirm delete (5s)"
+                    == page.locator("#delete-profile").inner_text()
+                )
+                assert "confirming" in page.locator("#delete-profile").get_attribute(
+                    "class"
+                )
+                page.wait_for_function(
+                    "document.querySelector('#delete-profile').textContent === 'Delete'",
+                    timeout=7000,
+                )
+                assert saved_id in db.profiles()
                 transfer = page.evaluate_handle(
                     "([data,name]) => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(data)], name, {type:'application/pdf'})); return d; }",
                     [list(payload), f"drop-{mode}.pdf"],
@@ -175,8 +203,51 @@ def main():
                 assert page.evaluate(
                     "document.documentElement.scrollWidth <= innerWidth+1"
                 )
+                if mode == "desktop":
+                    assert page.evaluate(
+                        "document.documentElement.scrollHeight <= innerHeight+1"
+                    )
+                    bounds = [
+                        page.locator(selector).bounding_box()
+                        for selector in ["#upload", "#profile-panel", "#queue-panel"]
+                    ]
+                    assert bounds[0]["x"] < bounds[1]["x"] < bounds[2]["x"]
+                    assert max(b["y"] for b in bounds) - min(b["y"] for b in bounds) < 2
+                    assert page.locator("#profile-panel").evaluate(
+                        "e => e.scrollHeight > e.clientHeight"
+                    )
+                    assert page.locator("#queue-panel #upload-submit").is_visible()
+                    assert (
+                        page.locator("#queue-panel footer a").inner_text() == "GitHub"
+                    )
+                else:
+                    assert (
+                        page.locator("#upload").bounding_box()["y"]
+                        < page.locator("#profile-panel").bounding_box()["y"]
+                        < page.locator("#queue-panel").bounding_box()["y"]
+                    )
                 page.screenshot(path=str(root / f"{mode}-home.png"), full_page=True)
+                page.locator("#delete-profile").click()
+                page.locator("#delete-profile").click()
+                page.wait_for_function(
+                    "id => document.querySelector('#profile-picker').value !== id",
+                    arg=saved_id,
+                )
+                assert saved_id not in db.profiles()
+                assert (
+                    db.settings().default_profile
+                    == page.locator("#profile-picker").input_value()
+                )
+                page.goto(base + "/history?review=1")
+                assert (
+                    page.locator('nav [aria-current="page"]').inner_text()
+                    == "Document review"
+                )
                 page.goto(base + "/review/" + job["id"])
+                assert (
+                    page.locator('nav [aria-current="page"]').inner_text()
+                    == "Document review"
+                )
                 page.wait_for_selector("#text-pane text", state="attached")
                 page.locator("#boxes").check()
                 page.locator("#overlay").check()
@@ -200,7 +271,7 @@ def main():
             browser.close()
             assert not errors, errors
         print(
-            "Browser acceptance passed: desktop/mobile, drag/drop, browse, profile save/create, global resources, live events, review, preview."
+            "Browser acceptance passed: desktop/mobile, drag/drop, browse, profile save/create/rename/delete, confirmation timeout, desktop panel scrolling, mobile flow, global resources, live events, review, preview."
         )
     finally:
         server.should_exit = True
