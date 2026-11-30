@@ -16,14 +16,14 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.1
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.2
 ```
 
 | Mount | Purpose |
 | --- | --- |
 | `/input` | Watched PDFs, JPEG, PNG and multipage TIFF |
-| `/output` | Searchable `.ocr.pdf`, UTF-8 `.txt`, coordinate `.ocr.json` |
-| `/originals` | Hash-verified, unchanged originals after success |
+| `/output` | Searchable `.pdf`, UTF-8 `.txt`, coordinate `.json` |
+| `/originals` | Hash-verified originals named `name.original.ext` after success |
 | `/data` | SQLite, profiles, logs, page checkpoints, previews and upload staging |
 
 Mount four distinct, non-nested folders. Startup checks report permissions, database, model availability, free disk space and GPU execution. Folder permissions are not recursively changed. `PUID`, `PGID`, `TZ` and `UMASK` configure container identity, timezone and new-file permissions. A Docker `user:` override is also supported when all folders are writable.
@@ -48,7 +48,7 @@ Image preservation, image conversion, codec and deskew are separate controls. Lo
 
 Existing-text policies are replace invisible OCR, skip text-containing pages, or explicitly rebuild pages as images. Replacement filters PDF content streams, including forms, while retaining visible native text and vectors. Rare hidden runs interleaved with visible text are retained if needed to preserve positioning and reported as warnings. Rebuild deliberately rasterizes native content.
 
-Deskew can affect only the OCR working image or the output page too. Automatic estimation is limited to ±5°; manual overrides support previews. Output deskew expands the canvas. OCR runs on original-quality input before output compression. Geometry, source/output quadrilaterals and affine transforms are recorded in PDF points, with a top-left origin.
+Deskew can affect only the OCR working image or the output page too. Automatic estimation is limited to Â±5Â°; manual overrides support previews. Output deskew expands the canvas. OCR runs on original-quality input before output compression. Geometry, source/output quadrilaterals and affine transforms are recorded in PDF points, with a top-left origin.
 
 Review shows source and positioned text with page navigation, zoom, rotation, boxes and overlay. Mobile has a source/text toggle. A selected-page before/after preview applies a saved profile without queuing the document or moving its original. Compression preview sizes apply only to that page.
 
@@ -80,11 +80,13 @@ folder-ocr --root .runtime --models .models
 
 `tools/validate_manuals.py` accepts arbitrary local PDF paths and runs complete OCR/archive, source hash, per-page pixel and independent PDFium extraction checks in an isolated `artifacts` folder. Never add private samples or reports to Git. Optional `OCR_BROWSER` selects an already-installed Chromium browser for local UI checks.
 
+CI caches checksum-verified model downloads and cancels superseded branch runs. Docker layers separate runtime requirements from application/version changes so cached dependencies and models can be reused. The first build after a layer-layout change populates the new cache.
+
 CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container build, and an offline CPU upload/OCR/archive smoke test. Physical GPU acceptance and external PDF viewer behavior still require target-machine testing. Tests do not establish recognition accuracy on every drawing or guarantee language-model retrieval quality.
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.2.1`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.2.2`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 

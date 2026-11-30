@@ -167,13 +167,34 @@ def test_restart_and_single_instance(paths, db):
 def test_filename_collisions(paths, db):
     src = make_pdf(paths.input / "document.pdf")
     j = db.enqueue(src, src.name, fingerprint(src))
-    old = paths.output / "document.ocr.pdf"
+    old = paths.output / "document.pdf"
     old.write_bytes(b"existing output")
     reserved = db.reserve(j["id"], paths.output, paths.originals)
     assert (
         reserved["outputs"]["pdf"] != str(old)
         and old.read_bytes() == b"existing output"
     )
+
+
+@pytest.mark.parametrize("extension", [".pdf", ".PDF", ".png"])
+def test_nested_names_and_archive_collisions(paths, db, extension):
+    relative = Path("section") / ("document" + extension)
+    source = paths.input / relative
+    source.parent.mkdir()
+    source.write_bytes(b"source")
+    old = paths.originals / "section" / ("document.original" + extension)
+    old.parent.mkdir()
+    old.write_bytes(b"existing original")
+    job = db.enqueue(source, relative.as_posix(), fingerprint(source))
+    reserved = db.reserve(job["id"], paths.output, paths.originals)
+    stem = "document__" + job["id"][:8]
+    pdf_extension = extension if extension.lower() == ".pdf" else ".pdf"
+    assert Path(reserved["outputs"]["pdf"]) == paths.output / "section" / (
+        stem + pdf_extension
+    )
+    assert Path(reserved["archive"]) == old.with_name(stem + ".original" + extension)
+    assert old.read_bytes() == b"existing original"
+    assert db.reserve(job["id"], paths.output, paths.originals) == reserved
 
 
 def test_output_deskew_moves_visible_geometry(tmp_path):

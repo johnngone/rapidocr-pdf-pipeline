@@ -65,6 +65,12 @@ def main():
             raise RuntimeError("Document processing timed out")
         time.sleep(2)
     assert j["actual_device"] == "cpu" and j["fallback_reason"]
+    assert j["outputs"] == {
+        "pdf": "/output/synthetic.pdf",
+        "text": "/output/synthetic.txt",
+        "json": "/output/synthetic.json",
+    }
+    assert j["archive"] == "/originals/synthetic.original.png"
     code = f"import pathlib,json,hashlib; j=json.loads({json.dumps(json.dumps(j))}); p=pathlib.Path(j['archive']); assert hashlib.sha256(p.read_bytes()).hexdigest()==j['source_hash']; assert not pathlib.Path(j['source']).exists(); report=json.loads(pathlib.Path(j['outputs']['json']).read_text()); assert any('RAILWAY' in l['text'] for l in report['pages'][0]['lines']); print('Offline container OCR/archive passed')"
     subprocess.run(
         ["docker", "exec", "ocr", "/opt/cpu/bin/python", "-c", code], check=True

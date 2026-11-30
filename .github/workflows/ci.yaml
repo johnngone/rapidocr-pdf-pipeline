@@ -6,6 +6,9 @@ on:
   workflow_call:
 permissions:
   contents: read
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -20,6 +23,10 @@ jobs:
       - run: python -m pip install --no-deps -e .
       - run: python tools/privacy_check.py
       - run: ruff check src/folderocr tests tools --exclude src/folderocr/vendor
+      - uses: actions/cache@v4
+        with:
+          path: .models
+          key: models-${{ hashFiles('src/folderocr/models/manifest.json') }}
       - run: python tools/prepare_models.py
       - run: python -m pytest -q --basetemp artifacts/pytest
       - run: python -m playwright install --with-deps chromium

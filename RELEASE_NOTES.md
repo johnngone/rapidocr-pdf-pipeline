@@ -1,7 +1,5 @@
-Home now combines drag-and-drop uploads, file browsing and processing profiles. Profile edits can be saved in place or under a new name. Queue and worker resource settings remain global on Settings.
+Searchable PDFs keep the source PDF filename. Text and coordinate sidecars use `.txt` and `.json`; archived originals add `.original` before their extension. Image inputs become PDFs. Existing reservations retain their names for restart recovery, and filename collisions still create unique versions.
 
-The interface uses square controls, plain blue links and fewer explanatory labels. The Unraid template includes the appdata default and timezone example.
+Checks cache the checksum-verified OCR models and cancel superseded branch runs. Docker dependency layers depend only on runtime requirements, and version changes no longer invalidate the model download layer. All Linux, browser and offline container checks remain enabled. The first build with the new layer layout will populate its cache.
 
-GPU execution remains experimental pending target-hardware validation. Use separate test folders for rollout.
-
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.1`. The attached Compose file and Unraid template use this version. The image digest and asset checksums identify the exact release.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.2`. The attached Compose file and Unraid template use this version. The image digest and asset checksums identify the exact release.

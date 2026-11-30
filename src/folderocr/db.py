@@ -241,11 +241,16 @@ class Database:
                 stem = relative.stem + suffix
                 base = relative.parent / stem
                 destination_key = base.as_posix().casefold()
-                archive = originals / relative.parent / (stem + relative.suffix)
+                archive = (
+                    originals / relative.parent / (stem + ".original" + relative.suffix)
+                )
+                pdf_suffix = (
+                    relative.suffix if relative.suffix.lower() == ".pdf" else ".pdf"
+                )
                 targets = {
-                    "pdf": str(output / (str(base) + ".ocr.pdf")),
+                    "pdf": str(output / (str(base) + pdf_suffix)),
                     "text": str(output / (str(base) + ".txt")),
-                    "json": str(output / (str(base) + ".ocr.json")),
+                    "json": str(output / (str(base) + ".json")),
                 }
                 exists = any(Path(p).exists() for p in targets.values()) or (
                     not job["reprocess"] and archive.exists()

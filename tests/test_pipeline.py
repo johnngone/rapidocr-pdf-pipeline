@@ -39,6 +39,12 @@ def test_native_text_and_original_preserved(paths, db):
     process_job(j["id"], paths, engine_factory=FakeEngine)
     j = db.get(j["id"])
     assert j["state"] == "completed" and not Path(j["source"]).exists()
+    assert Path(j["archive"]) == paths.originals / "document.original.pdf"
+    assert j["outputs"] == {
+        "pdf": str(paths.output / "document.pdf"),
+        "text": str(paths.output / "document.txt"),
+        "json": str(paths.output / "document.json"),
+    }
     assert sha256(Path(j["archive"])) == original
     with fitz.open(j["outputs"]["pdf"]) as d:
         assert d[0].get_pixmap().samples == pixels
@@ -197,7 +203,10 @@ def test_supported_images(paths, db, extension):
     ) if extension == ".tiff" else im.save(source)
     j = db.enqueue(source, source.name, fingerprint(source))
     process_job(j["id"], paths, engine_factory=FakeEngine)
-    assert db.get(j["id"])["total_pages"] == (2 if extension == ".tiff" else 1)
+    finished = db.get(j["id"])
+    assert finished["total_pages"] == (2 if extension == ".tiff" else 1)
+    assert Path(finished["outputs"]["pdf"]) == paths.output / "image.pdf"
+    assert Path(finished["archive"]) == paths.originals / ("image.original" + extension)
 
 
 def test_upload_settings_reprocess(paths, db):
@@ -225,6 +234,7 @@ def test_upload_settings_reprocess(paths, db):
         new = c.post(f"/api/jobs/{j['id']}/reprocess", json={}).json()
         process_job(new["id"], paths, engine_factory=FakeEngine)
         assert db.get(new["id"])["outputs"]["pdf"] != db.get(j["id"])["outputs"]["pdf"]
+        assert db.get(new["id"])["archive"] == db.get(j["id"])["archive"]
         config = c.get("/api/config/export").json()
         assert c.post("/api/config/import", json=config).status_code == 200
         assert (
