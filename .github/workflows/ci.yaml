@@ -19,6 +19,7 @@ jobs:
       - run: python -m pip install -r requirements/cpu.txt -r requirements/test.txt
       - run: python -m pip install --no-deps -e .
       - run: python tools/privacy_check.py
+      - run: ruff check src/folderocr tests tools --exclude src/folderocr/vendor
       - run: python tools/prepare_models.py
       - run: python -m pytest -q --basetemp artifacts/pytest
       - run: python -m playwright install --with-deps chromium

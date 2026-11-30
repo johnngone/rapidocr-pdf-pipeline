@@ -29,9 +29,15 @@ class Database:
                 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, kind TEXT NOT NULL, created REAL NOT NULL);
                 PRAGMA user_version=1;
             """)
-            con.execute("INSERT OR IGNORE INTO settings VALUES(1,?)", (Settings().model_dump_json(),))
+            con.execute(
+                "INSERT OR IGNORE INTO settings VALUES(1,?)",
+                (Settings().model_dump_json(),),
+            )
             for key, value in builtin_profiles().items():
-                con.execute("INSERT OR IGNORE INTO profiles VALUES(?,?)", (key, value.model_dump_json()))
+                con.execute(
+                    "INSERT OR IGNORE INTO profiles VALUES(?,?)",
+                    (key, value.model_dump_json()),
+                )
 
     @contextmanager
     def connection(self, write=False):
@@ -52,36 +58,58 @@ class Database:
 
     def settings(self):
         with self.connection() as con:
-            return Settings.model_validate_json(con.execute("SELECT body FROM settings WHERE id=1").fetchone()[0])
+            return Settings.model_validate_json(
+                con.execute("SELECT body FROM settings WHERE id=1").fetchone()[0]
+            )
 
     def save_settings(self, settings: Settings):
         if settings.default_profile not in self.profiles():
             raise ValueError("Default profile does not exist")
         with self.connection(True) as con:
-            con.execute("UPDATE settings SET body=? WHERE id=1", (settings.model_dump_json(),))
+            con.execute(
+                "UPDATE settings SET body=? WHERE id=1", (settings.model_dump_json(),)
+            )
 
     def profiles(self):
         with self.connection() as con:
-            return {row[0]: json.loads(row[1]) for row in con.execute("SELECT id,body FROM profiles ORDER BY id")}
+            return {
+                row[0]: json.loads(row[1])
+                for row in con.execute("SELECT id,body FROM profiles ORDER BY id")
+            }
 
     def save_profile(self, key: str, profile: Profile):
         with self.connection(True) as con:
-            con.execute("INSERT INTO profiles VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", (key, profile.model_dump_json()))
+            con.execute(
+                "INSERT INTO profiles VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+                (key, profile.model_dump_json()),
+            )
 
     def export_config(self):
-        return {"version": 1, "settings": self.settings().model_dump(), "profiles": self.profiles()}
+        return {
+            "version": 1,
+            "settings": self.settings().model_dump(),
+            "profiles": self.profiles(),
+        }
 
     def import_config(self, value):
         if set(value) != {"version", "settings", "profiles"} or value["version"] != 1:
             raise ValueError("Unsupported configuration format")
         settings = Settings.model_validate(value["settings"])
-        profiles = {str(key): Profile.model_validate(body) for key, body in value["profiles"].items()}
+        profiles = {
+            str(key): Profile.model_validate(body)
+            for key, body in value["profiles"].items()
+        }
         if not profiles or settings.default_profile not in profiles:
             raise ValueError("A valid default profile is required")
         with self.connection(True) as con:
             con.execute("DELETE FROM profiles")
-            con.executemany("INSERT INTO profiles VALUES(?,?)", [(k, v.model_dump_json()) for k, v in profiles.items()])
-            con.execute("UPDATE settings SET body=? WHERE id=1", (settings.model_dump_json(),))
+            con.executemany(
+                "INSERT INTO profiles VALUES(?,?)",
+                [(k, v.model_dump_json()) for k, v in profiles.items()],
+            )
+            con.execute(
+                "UPDATE settings SET body=? WHERE id=1", (settings.model_dump_json(),)
+            )
 
     def get(self, job_id):
         with self.connection() as con:
@@ -92,34 +120,89 @@ class Database:
         with self.connection() as con:
             if states:
                 marks = ",".join("?" * len(states))
-                rows = con.execute(f"SELECT body FROM jobs WHERE state IN ({marks}) ORDER BY created ASC LIMIT ?", (*states, limit))
+                rows = con.execute(
+                    f"SELECT body FROM jobs WHERE state IN ({marks}) ORDER BY created ASC LIMIT ?",
+                    (*states, limit),
+                )
             else:
-                rows = con.execute("SELECT body FROM jobs ORDER BY created DESC LIMIT ?", (limit,))
+                rows = con.execute(
+                    "SELECT body FROM jobs ORDER BY created DESC LIMIT ?", (limit,)
+                )
             return [json.loads(row[0]) for row in rows]
 
-    def enqueue(self, source: Path, relative: str, signature: str, profile_id=None, reprocess=False):
+    def enqueue(
+        self,
+        source: Path,
+        relative: str,
+        signature: str,
+        profile_id=None,
+        reprocess=False,
+    ):
         settings = self.settings()
         key = profile_id or settings.default_profile
         profiles = self.profiles()
         if key not in profiles:
             raise ValueError("Unknown profile")
         now = time.time()
-        job = {"id": uuid.uuid4().hex, "source": str(source), "relative": relative,
-               "fingerprint": signature, "state": "queued", "stage": "Queued", "created": now, "updated": now,
-               "profile_id": key, "profile": profiles[key], "resources": settings.resources.model_dump(),
-               "image_dpi": settings.image_dpi, "minimum_free_mb": settings.minimum_free_mb,
-               "page": 0, "total_pages": 0, "elapsed": 0, "warnings": [], "error": None,
-               "actual_device": None, "fallback_reason": None, "cancel_requested": False,
-               "outputs": {}, "archive": None, "source_hash": None, "reprocess": reprocess,
-               "completed_pages": 0, "attempt": 1}
+        job = {
+            "id": uuid.uuid4().hex,
+            "source": str(source),
+            "relative": relative,
+            "fingerprint": signature,
+            "state": "queued",
+            "stage": "Queued",
+            "created": now,
+            "updated": now,
+            "profile_id": key,
+            "profile": profiles[key],
+            "resources": settings.resources.model_dump(),
+            "image_dpi": settings.image_dpi,
+            "minimum_free_mb": settings.minimum_free_mb,
+            "page": 0,
+            "total_pages": 0,
+            "elapsed": 0,
+            "warnings": [],
+            "error": None,
+            "actual_device": None,
+            "fallback_reason": None,
+            "cancel_requested": False,
+            "outputs": {},
+            "archive": None,
+            "source_hash": None,
+            "reprocess": reprocess,
+            "completed_pages": 0,
+            "attempt": 1,
+        }
         with self.connection(True) as con:
-            if not reprocess and con.execute("SELECT 1 FROM jobs WHERE source_key=? AND fingerprint=? LIMIT 1", (str(source), signature)).fetchone():
+            if (
+                not reprocess
+                and con.execute(
+                    "SELECT 1 FROM jobs WHERE source_key=? AND fingerprint=? LIMIT 1",
+                    (str(source), signature),
+                ).fetchone()
+            ):
                 return None
-            if con.execute("SELECT 1 FROM jobs WHERE source_key=? AND state IN ('queued','staging','processing','verifying','publishing','archiving')", (str(source),)).fetchone():
+            if con.execute(
+                "SELECT 1 FROM jobs WHERE source_key=? AND state IN ('queued','staging','processing','verifying','publishing','archiving')",
+                (str(source),),
+            ).fetchone():
                 return None
-            con.execute("INSERT INTO jobs(id,source_key,fingerprint,state,created,updated,body) VALUES(?,?,?,?,?,?,?)",
-                        (job["id"], str(source), signature, "queued", now, now, json.dumps(job)))
-            con.execute("INSERT INTO events(job_id,kind,created) VALUES(?,?,?)", (job["id"], "job", now))
+            con.execute(
+                "INSERT INTO jobs(id,source_key,fingerprint,state,created,updated,body) VALUES(?,?,?,?,?,?,?)",
+                (
+                    job["id"],
+                    str(source),
+                    signature,
+                    "queued",
+                    now,
+                    now,
+                    json.dumps(job),
+                ),
+            )
+            con.execute(
+                "INSERT INTO events(job_id,kind,created) VALUES(?,?,?)",
+                (job["id"], "job", now),
+            )
         return job
 
     def update(self, job_id, **changes):
@@ -127,14 +210,24 @@ class Database:
             row = con.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
             if not row:
                 raise KeyError(job_id)
-            job = json.loads(row[0]); job.update(changes); job["updated"] = time.time()
-            con.execute("UPDATE jobs SET state=?,updated=?,body=? WHERE id=?", (job["state"], job["updated"], json.dumps(job), job_id))
-            con.execute("INSERT INTO events(job_id,kind,created) VALUES(?,?,?)", (job_id, "job", job["updated"]))
+            job = json.loads(row[0])
+            job.update(changes)
+            job["updated"] = time.time()
+            con.execute(
+                "UPDATE jobs SET state=?,updated=?,body=? WHERE id=?",
+                (job["state"], job["updated"], json.dumps(job), job_id),
+            )
+            con.execute(
+                "INSERT INTO events(job_id,kind,created) VALUES(?,?,?)",
+                (job_id, "job", job["updated"]),
+            )
         return job
 
     def reserve(self, job_id: str, output: Path, originals: Path):
         with self.connection(True) as con:
-            row = con.execute("SELECT body,destination_key FROM jobs WHERE id=?", (job_id,)).fetchone()
+            row = con.execute(
+                "SELECT body,destination_key FROM jobs WHERE id=?", (job_id,)
+            ).fetchone()
             job = json.loads(row[0])
             if row[1]:
                 return job
@@ -144,19 +237,40 @@ class Database:
                 base = relative.parent / stem
                 destination_key = base.as_posix().casefold()
                 archive = originals / relative.parent / (stem + relative.suffix)
-                targets = {"pdf": str(output / (str(base) + ".ocr.pdf")), "text": str(output / (str(base) + ".txt")),
-                           "json": str(output / (str(base) + ".ocr.json"))}
-                exists = any(Path(p).exists() for p in targets.values()) or (not job["reprocess"] and archive.exists())
-                if exists or con.execute("SELECT 1 FROM jobs WHERE destination_key=?", (destination_key,)).fetchone():
+                targets = {
+                    "pdf": str(output / (str(base) + ".ocr.pdf")),
+                    "text": str(output / (str(base) + ".txt")),
+                    "json": str(output / (str(base) + ".ocr.json")),
+                }
+                exists = any(Path(p).exists() for p in targets.values()) or (
+                    not job["reprocess"] and archive.exists()
+                )
+                if (
+                    exists
+                    or con.execute(
+                        "SELECT 1 FROM jobs WHERE destination_key=?", (destination_key,)
+                    ).fetchone()
+                ):
                     continue
-                job.update(outputs=targets, archive=job["source"] if job["reprocess"] else str(archive))
-                con.execute("UPDATE jobs SET destination_key=?,body=? WHERE id=?", (destination_key, json.dumps(job), job_id))
+                job.update(
+                    outputs=targets,
+                    archive=job["source"] if job["reprocess"] else str(archive),
+                )
+                con.execute(
+                    "UPDATE jobs SET destination_key=?,body=? WHERE id=?",
+                    (destination_key, json.dumps(job), job_id),
+                )
                 return job
             raise FileExistsError("Cannot reserve a unique output name")
 
     def events(self, after: int):
         with self.connection() as con:
-            return [dict(row) for row in con.execute("SELECT * FROM events WHERE id>? ORDER BY id LIMIT 200", (after,))]
+            return [
+                dict(row)
+                for row in con.execute(
+                    "SELECT * FROM events WHERE id>? ORDER BY id LIMIT 200", (after,)
+                )
+            ]
 
     def event_id(self):
         with self.connection() as con:

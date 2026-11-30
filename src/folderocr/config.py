@@ -18,11 +18,13 @@ class Profile(StrictModel):
     detection_size: int = Field(default=736, ge=320, le=4096)
     detection_limit: Literal["min", "max"] = "min"
     recognition_max_side: int = Field(default=2000, ge=640, le=6000)
-    confidence: float = Field(default=.5, ge=0, le=1)
+    confidence: float = Field(default=0.5, ge=0, le=1)
     orientation: bool = True
     existing_text: Literal["replace", "skip", "rebuild"] = "replace"
     image_mode: Literal["preserve", "lossless", "custom"] = "preserve"
-    color: Literal["preserve", "rgb", "gray8", "gray4", "palette16", "palette256", "bilevel"] = "preserve"
+    color: Literal[
+        "preserve", "rgb", "gray8", "gray4", "palette16", "palette256", "bilevel"
+    ] = "preserve"
     codec: Literal["auto", "flate", "jpeg", "g4"] = "auto"
     output_dpi: int | None = Field(default=None, ge=72, le=1200)
     jpeg_quality: int = Field(default=90, ge=1, le=100)
@@ -35,10 +37,21 @@ class Profile(StrictModel):
 
     @model_validator(mode="after")
     def combinations(self):
-        if self.image_mode != "custom" and (self.color != "preserve" or self.output_dpi or self.codec != "auto"):
-            raise ValueError("Choose Custom image processing to change color, resolution, or codec")
-        if self.codec == "jpeg" and self.color in {"gray4", "palette16", "palette256", "bilevel"}:
-            raise ValueError("JPEG supports RGB or 8-bit grayscale; choose Auto/Flate for reduced-depth images")
+        if self.image_mode != "custom" and (
+            self.color != "preserve" or self.output_dpi or self.codec != "auto"
+        ):
+            raise ValueError(
+                "Choose Custom image processing to change color, resolution, or codec"
+            )
+        if self.codec == "jpeg" and self.color in {
+            "gray4",
+            "palette16",
+            "palette256",
+            "bilevel",
+        }:
+            raise ValueError(
+                "JPEG supports RGB or 8-bit grayscale; choose Auto/Flate for reduced-depth images"
+            )
         if self.codec == "g4" and self.color != "bilevel":
             raise ValueError("Group 4 requires 1-bit black-and-white")
         return self
@@ -67,33 +80,84 @@ class Settings(StrictModel):
 
 class Paths:
     def __init__(self, root: Path | None = None):
-        local = root or (Path(os.environ["FOLDER_OCR_ROOT"]) if os.getenv("FOLDER_OCR_ROOT") else None)
-        self.input = Path(os.getenv("FOLDER_OCR_INPUT", str(local / "input") if local else "/input")).absolute()
-        self.output = Path(os.getenv("FOLDER_OCR_OUTPUT", str(local / "output") if local else "/output")).absolute()
-        self.originals = Path(os.getenv("FOLDER_OCR_ORIGINALS", str(local / "originals") if local else "/originals")).absolute()
-        self.data = Path(os.getenv("FOLDER_OCR_DATA", str(local / "data") if local else "/data")).absolute()
+        local = root or (
+            Path(os.environ["FOLDER_OCR_ROOT"])
+            if os.getenv("FOLDER_OCR_ROOT")
+            else None
+        )
+        self.input = Path(
+            os.getenv("FOLDER_OCR_INPUT", str(local / "input") if local else "/input")
+        ).absolute()
+        self.output = Path(
+            os.getenv(
+                "FOLDER_OCR_OUTPUT", str(local / "output") if local else "/output"
+            )
+        ).absolute()
+        self.originals = Path(
+            os.getenv(
+                "FOLDER_OCR_ORIGINALS",
+                str(local / "originals") if local else "/originals",
+            )
+        ).absolute()
+        self.data = Path(
+            os.getenv("FOLDER_OCR_DATA", str(local / "data") if local else "/data")
+        ).absolute()
         self.work = self.data / "work"
-        self.models = Path(os.getenv("FOLDER_OCR_MODELS", str(Path(__file__).parent / "models"))).absolute()
+        self.models = Path(
+            os.getenv("FOLDER_OCR_MODELS", str(Path(__file__).parent / "models"))
+        ).absolute()
         self.cpu_python = os.getenv("FOLDER_OCR_CPU_PYTHON", os.sys.executable)
         self.gpu_python = os.getenv("FOLDER_OCR_GPU_PYTHON", self.cpu_python)
 
     def initialize(self):
         roots = [self.input, self.output, self.originals, self.data]
         for i, a in enumerate(roots):
-            for b in roots[i + 1:]:
-                if a.resolve() == b.resolve() or a.resolve() in b.resolve().parents or b.resolve() in a.resolve().parents:
-                    raise ValueError("Input, output, originals and data must be separate, non-nested directories")
-        for path in [*roots, self.work, self.data / "logs", self.data / "uploads", self.data / "previews"]:
+            for b in roots[i + 1 :]:
+                if (
+                    a.resolve() == b.resolve()
+                    or a.resolve() in b.resolve().parents
+                    or b.resolve() in a.resolve().parents
+                ):
+                    raise ValueError(
+                        "Input, output, originals and data must be separate, non-nested directories"
+                    )
+        for path in [
+            *roots,
+            self.work,
+            self.data / "logs",
+            self.data / "uploads",
+            self.data / "previews",
+        ]:
             path.mkdir(parents=True, exist_ok=True)
 
     def public(self):
-        return {name: str(getattr(self, name)) for name in ("input", "output", "originals", "data")}
+        return {
+            name: str(getattr(self, name))
+            for name in ("input", "output", "originals", "data")
+        }
 
 
 def builtin_profiles():
     return {
         "small-standard": Profile(name="Small Standard"),
-        "small-detailed": Profile(name="Small Detailed", detection_size=2400, detection_limit="max", recognition_max_side=3300),
-        "medium-detailed": Profile(name="Medium Detailed", model="medium", detection_size=2400, detection_limit="max", recognition_max_side=3300),
-        "compact-grayscale": Profile(name="Compact Grayscale", image_mode="custom", color="gray8", codec="jpeg", output_dpi=300),
+        "small-detailed": Profile(
+            name="Small Detailed",
+            detection_size=2400,
+            detection_limit="max",
+            recognition_max_side=3300,
+        ),
+        "medium-detailed": Profile(
+            name="Medium Detailed",
+            model="medium",
+            detection_size=2400,
+            detection_limit="max",
+            recognition_max_side=3300,
+        ),
+        "compact-grayscale": Profile(
+            name="Compact Grayscale",
+            image_mode="custom",
+            color="gray8",
+            codec="jpeg",
+            output_dpi=300,
+        ),
     }

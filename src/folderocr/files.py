@@ -40,7 +40,8 @@ def atomic_json(path: Path, value):
     temporary = path.with_name(path.name + ".tmp-" + uuid.uuid4().hex)
     with temporary.open("w", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False, indent=2)
-        stream.flush(); os.fsync(stream.fileno())
+        stream.flush()
+        os.fsync(stream.fileno())
     os.replace(temporary, path)
     sync_dir(path.parent)
 
@@ -52,7 +53,10 @@ def publish(source: Path, destination: Path):
         libc = ctypes.CDLL(None, use_errno=True)
         rename = getattr(libc, "renameat2", None)
         if rename is not None:
-            if rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1) == 0:
+            if (
+                rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1)
+                == 0
+            ):
                 sync_dir(destination.parent)
                 return
             error = ctypes.get_errno()
@@ -72,11 +76,14 @@ def verified_copy(source: Path, destination: Path, expected: str):
         if sha256(destination) == expected:
             return
         raise FileExistsError(f"Refusing to replace {destination}")
-    temporary = destination.with_name("." + destination.name + ".partial-" + uuid.uuid4().hex)
+    temporary = destination.with_name(
+        "." + destination.name + ".partial-" + uuid.uuid4().hex
+    )
     try:
         with source.open("rb") as reader, temporary.open("xb") as writer:
             shutil.copyfileobj(reader, writer, length=1024 * 1024)
-            writer.flush(); os.fsync(writer.fileno())
+            writer.flush()
+            os.fsync(writer.fileno())
         if sha256(temporary) != expected:
             raise IOError("Copied file failed SHA-256 verification")
         publish(temporary, destination)
@@ -101,4 +108,6 @@ def contained(root: Path, relative: str):
 
 
 def supported(path: Path):
-    return path.suffix.lower() in SUPPORTED and not any(part.startswith(".") for part in path.parts)
+    return path.suffix.lower() in SUPPORTED and not any(
+        part.startswith(".") for part in path.parts
+    )

@@ -1,4 +1,3 @@
-import io
 import json
 import os
 import time
@@ -14,7 +13,13 @@ from PIL import Image
 
 from folderocr.config import Profile
 from folderocr.files import contained, fingerprint, publish, sha256
-from folderocr.pdf import optimize_images, rotation_transform, affine, output_page, raster_for_ocr
+from folderocr.pdf import (
+    optimize_images,
+    rotation_transform,
+    affine,
+    output_page,
+    raster_for_ocr,
+)
 from folderocr.service import Service
 from folderocr.web import create_app
 from folderocr.worker import process_job, Cancelled
@@ -22,183 +27,262 @@ from conftest import make_pdf, FakeEngine
 
 
 def enqueue(paths, db, image=False, pages=1, profile=None):
-    source = make_pdf(paths.input / 'document.pdf', image, pages)
+    source = make_pdf(paths.input / "document.pdf", image, pages)
     return db.enqueue(source, source.name, fingerprint(source), profile)
 
 
 def test_native_text_and_original_preserved(paths, db):
     j = enqueue(paths, db)
-    original = sha256(Path(j['source']))
-    with fitz.open(j['source']) as d: pixels = d[0].get_pixmap().samples
-    process_job(j['id'], paths, engine_factory=FakeEngine)
-    j = db.get(j['id'])
-    assert j['state'] == 'completed' and not Path(j['source']).exists()
-    assert sha256(Path(j['archive'])) == original
-    with fitz.open(j['outputs']['pdf']) as d:
+    original = sha256(Path(j["source"]))
+    with fitz.open(j["source"]) as d:
+        pixels = d[0].get_pixmap().samples
+    process_job(j["id"], paths, engine_factory=FakeEngine)
+    j = db.get(j["id"])
+    assert j["state"] == "completed" and not Path(j["source"]).exists()
+    assert sha256(Path(j["archive"])) == original
+    with fitz.open(j["outputs"]["pdf"]) as d:
         assert d[0].get_pixmap().samples == pixels
-        assert 'VISIBLE RAILWAY TEXT' in d[0].get_text()
-        assert 'STALE HIDDEN OCR' not in d[0].get_text()
+        assert "VISIBLE RAILWAY TEXT" in d[0].get_text()
+        assert "STALE HIDDEN OCR" not in d[0].get_text()
         assert len(d[0].get_drawings()) == 1
-    independent = pdfium.PdfDocument(j['outputs']['pdf'])
-    page = independent[0]; text = page.get_textpage()
-    assert 'VISIBLE RAILWAY TEXT' in text.get_text_range()
-    text.close(); page.close(); independent.close()
+    independent = pdfium.PdfDocument(j["outputs"]["pdf"])
+    page = independent[0]
+    text = page.get_textpage()
+    assert "VISIBLE RAILWAY TEXT" in text.get_text_range()
+    text.close()
+    page.close()
+    independent.close()
 
 
 def test_profile_snapshot_duplicate_failed_suppression(paths, db):
     j = enqueue(paths, db)
-    profile = Profile(name='Changed', ocr_dpi=600)
-    db.save_profile('small-standard', profile)
-    assert db.get(j['id'])['profile']['ocr_dpi'] == 300
-    db.update(j['id'], state='failed')
-    assert db.enqueue(Path(j['source']), j['relative'], j['fingerprint']) is None
-    Path(j['source']).write_bytes(b'new')
-    assert db.enqueue(Path(j['source']), j['relative'], fingerprint(Path(j['source'])))
+    profile = Profile(name="Changed", ocr_dpi=600)
+    db.save_profile("small-standard", profile)
+    assert db.get(j["id"])["profile"]["ocr_dpi"] == 300
+    db.update(j["id"], state="failed")
+    assert db.enqueue(Path(j["source"]), j["relative"], j["fingerprint"]) is None
+    Path(j["source"]).write_bytes(b"new")
+    assert db.enqueue(Path(j["source"]), j["relative"], fingerprint(Path(j["source"])))
 
 
 def test_publish_never_overwrites(tmp_path):
-    a, b = tmp_path / 'a', tmp_path / 'b'
-    a.write_bytes(b'new'); b.write_bytes(b'old')
-    with pytest.raises(FileExistsError): publish(a, b)
-    assert b.read_bytes() == b'old' and a.read_bytes() == b'new'
-    with pytest.raises(ValueError): contained(tmp_path, '../escape')
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.write_bytes(b"new")
+    b.write_bytes(b"old")
+    with pytest.raises(FileExistsError):
+        publish(a, b)
+    assert b.read_bytes() == b"old" and a.read_bytes() == b"new"
+    with pytest.raises(ValueError):
+        contained(tmp_path, "../escape")
 
 
 def test_archive_failure_retry_without_ocr(paths, db, monkeypatch):
     import folderocr.worker as worker
+
     j = enqueue(paths, db, image=True)
     real = worker.verified_copy
+
     def fail_archive(source, dest, expected):
-        if paths.originals in dest.parents: raise OSError('Archive unavailable')
+        if paths.originals in dest.parents:
+            raise OSError("Archive unavailable")
         return real(source, dest, expected)
-    monkeypatch.setattr(worker, 'verified_copy', fail_archive)
-    with pytest.raises(OSError, match='Archive unavailable'): process_job(j['id'], paths, engine_factory=FakeEngine)
-    j = db.get(j['id']); assert j['ready_outputs'] and Path(j['source']).exists()
+
+    monkeypatch.setattr(worker, "verified_copy", fail_archive)
+    with pytest.raises(OSError, match="Archive unavailable"):
+        process_job(j["id"], paths, engine_factory=FakeEngine)
+    j = db.get(j["id"])
+    assert j["ready_outputs"] and Path(j["source"]).exists()
     calls = FakeEngine.calls
-    monkeypatch.setattr(worker, 'verified_copy', real)
-    process_job(j['id'], paths, engine_factory=FakeEngine)
-    assert db.get(j['id'])['state'] == 'completed' and FakeEngine.calls == calls
+    monkeypatch.setattr(worker, "verified_copy", real)
+    process_job(j["id"], paths, engine_factory=FakeEngine)
+    assert db.get(j["id"])["state"] == "completed" and FakeEngine.calls == calls
 
 
 def test_checkpoint_resume_and_cancel(paths, db):
     class Interrupt(FakeEngine):
         count = 0
+
         def recognize(self, image):
             type(self).count += 1
-            if self.count == 2: raise RuntimeError('interrupted')
+            if self.count == 2:
+                raise RuntimeError("interrupted")
             return super().recognize(image)
+
     j = enqueue(paths, db, image=True, pages=2)
-    with pytest.raises(RuntimeError): process_job(j['id'], paths, engine_factory=Interrupt)
-    assert db.get(j['id'])['completed_pages'] == 1
+    with pytest.raises(RuntimeError):
+        process_job(j["id"], paths, engine_factory=Interrupt)
+    assert db.get(j["id"])["completed_pages"] == 1
     calls = FakeEngine.calls
-    process_job(j['id'], paths, engine_factory=FakeEngine)
+    process_job(j["id"], paths, engine_factory=FakeEngine)
     assert FakeEngine.calls == calls + 1
-    j = db.enqueue(Path(db.get(j['id'])['archive']), 'document.pdf', 'reprocess', reprocess=True)
-    db.update(j['id'], cancel_requested=True)
-    with pytest.raises(Cancelled): process_job(j['id'], paths, engine_factory=FakeEngine)
+    j = db.enqueue(
+        Path(db.get(j["id"])["archive"]), "document.pdf", "reprocess", reprocess=True
+    )
+    db.update(j["id"], cancel_requested=True)
+    with pytest.raises(Cancelled):
+        process_job(j["id"], paths, engine_factory=FakeEngine)
 
 
-@pytest.mark.parametrize('color,codec,bits,filter_', [('gray8','jpeg',8,'/DCTDecode'),('gray4','flate',4,'/FlateDecode'),('palette16','flate',4,'/FlateDecode'),('palette256','flate',8,'/FlateDecode'),('bilevel','g4',1,'/CCITTFaxDecode')])
+@pytest.mark.parametrize(
+    "color,codec,bits,filter_",
+    [
+        ("gray8", "jpeg", 8, "/DCTDecode"),
+        ("gray4", "flate", 4, "/FlateDecode"),
+        ("palette16", "flate", 4, "/FlateDecode"),
+        ("palette256", "flate", 8, "/FlateDecode"),
+        ("bilevel", "g4", 1, "/CCITTFaxDecode"),
+    ],
+)
 def test_image_conversion(tmp_path, color, codec, bits, filter_):
-    src, dest = tmp_path / 'source.pdf', tmp_path / 'out.pdf'
+    src, dest = tmp_path / "source.pdf", tmp_path / "out.pdf"
     make_pdf(src, image=True)
-    optimize_images(src, dest, Profile(name='Custom',image_mode='custom',color=color,codec=codec,output_dpi=100))
+    optimize_images(
+        src,
+        dest,
+        Profile(
+            name="Custom", image_mode="custom", color=color, codec=codec, output_dpi=100
+        ),
+    )
     with pikepdf.open(dest) as d:
         obj = next(iter(d.pages[0].images.values()))
         assert obj.BitsPerComponent == bits and str(obj.Filter) == filter_
         assert obj.Width <= 417 and obj.Height <= 556
-    with fitz.open(dest) as d: assert d[0].get_pixmap().width == 300
+    with fitz.open(dest) as d:
+        assert d[0].get_pixmap().width == 300
 
 
 def test_lossless_pixels(tmp_path):
-    src, dest = tmp_path / 'source.pdf', tmp_path / 'out.pdf'
+    src, dest = tmp_path / "source.pdf", tmp_path / "out.pdf"
     make_pdf(src, image=True)
-    optimize_images(src, dest, Profile(name='Lossless', image_mode='lossless'))
-    with fitz.open(src) as a, fitz.open(dest) as b: assert a[0].get_pixmap().samples == b[0].get_pixmap().samples
+    optimize_images(src, dest, Profile(name="Lossless", image_mode="lossless"))
+    with fitz.open(src) as a, fitz.open(dest) as b:
+        assert a[0].get_pixmap().samples == b[0].get_pixmap().samples
 
 
-@pytest.mark.parametrize('angle', [-5, 2, 5])
+@pytest.mark.parametrize("angle", [-5, 2, 5])
 def test_deskew_alignment(tmp_path, angle):
-    src = make_pdf(tmp_path / 'source.pdf', image=True)
+    src = make_pdf(tmp_path / "source.pdf", image=True)
     with fitz.open(src) as d:
-        p = d[0]; profile = Profile(name='Deskew',deskew='output',deskew_angle=angle)
+        p = d[0]
+        profile = Profile(name="Deskew", deskew="output", deskew_angle=angle)
         image, inverse, actual = raster_for_ocr(p, profile)
         matrix, size = rotation_transform(p.rect.width, p.rect.height, angle)
-        q = [[40.,40.],[140.,40.],[140.,60.],[40.,60.]]
-        line = {'text':'ALIGNMENT', 'quad':affine(q,matrix), 'source_quad':q, 'origin':'ocr','confidence':1.}
-        out = output_page(d, 0, {'deskew_angle':angle,'added_lines':[line]}, profile)
-        assert abs(out[0].rect.width-size[0]) < .01
-        assert out[0].search_for('ALIGNMENT')
-        span = next(b for b in out[0].get_text('dict')['blocks'] if 'lines' in b)['lines'][0]['spans'][0]
-        expected = np.array(affine(q,matrix))
-        bbox = fitz.Rect(span['bbox'])
+        q = [[40.0, 40.0], [140.0, 40.0], [140.0, 60.0], [40.0, 60.0]]
+        line = {
+            "text": "ALIGNMENT",
+            "quad": affine(q, matrix),
+            "source_quad": q,
+            "origin": "ocr",
+            "confidence": 1.0,
+        }
+        out = output_page(d, 0, {"deskew_angle": angle, "added_lines": [line]}, profile)
+        assert abs(out[0].rect.width - size[0]) < 0.01
+        assert out[0].search_for("ALIGNMENT")
+        span = next(b for b in out[0].get_text("dict")["blocks"] if "lines" in b)[
+            "lines"
+        ][0]["spans"][0]
+        expected = np.array(affine(q, matrix))
+        bbox = fitz.Rect(span["bbox"])
         assert bbox.intersects(fitz.Rect(*expected.min(axis=0), *expected.max(axis=0)))
         out.close()
         assert actual == angle and image.shape[0] > 0
 
 
-@pytest.mark.parametrize('extension', ['.jpg','.png','.tiff'])
+@pytest.mark.parametrize("extension", [".jpg", ".png", ".tiff"])
 def test_supported_images(paths, db, extension):
-    source = paths.input / ('image'+extension)
-    im = Image.new('RGB',(200,300),'white')
-    im.save(source, save_all=True, append_images=[im] if extension=='.tiff' else []) if extension=='.tiff' else im.save(source)
-    j = db.enqueue(source,source.name,fingerprint(source))
-    process_job(j['id'],paths,engine_factory=FakeEngine)
-    assert db.get(j['id'])['total_pages'] == (2 if extension=='.tiff' else 1)
+    source = paths.input / ("image" + extension)
+    im = Image.new("RGB", (200, 300), "white")
+    im.save(
+        source, save_all=True, append_images=[im] if extension == ".tiff" else []
+    ) if extension == ".tiff" else im.save(source)
+    j = db.enqueue(source, source.name, fingerprint(source))
+    process_job(j["id"], paths, engine_factory=FakeEngine)
+    assert db.get(j["id"])["total_pages"] == (2 if extension == ".tiff" else 1)
 
 
 def test_upload_settings_reprocess(paths, db):
     app = create_app(paths, background=False)
     with TestClient(app) as c:
-        for route in ['/', '/history', '/settings']: assert c.get(route).status_code == 200
-        source = make_pdf(paths.data / 'fixture.pdf')
-        response = c.post('/api/upload',data={'profile':'small-standard'},files=[('files',('upload.pdf',source.read_bytes(),'application/pdf'))])
+        for route in ["/", "/history", "/settings"]:
+            assert c.get(route).status_code == 200
+        source = make_pdf(paths.data / "fixture.pdf")
+        response = c.post(
+            "/api/upload",
+            data={"profile": "small-standard"},
+            files=[("files", ("upload.pdf", source.read_bytes(), "application/pdf"))],
+        )
         assert response.status_code == 200
-        j = response.json()['jobs'][0]
-        assert c.post('/api/upload',data={'profile':'small-standard'},files=[('files',('../bad.pdf',b'x'))]).json()['errors']
-        process_job(j['id'],paths,engine_factory=FakeEngine)
-        assert c.get('/review/'+j['id']).status_code == 200
-        assert c.get(f"/api/jobs/{j['id']}/pages/1").json()['lines']
-        assert c.get(f"/api/jobs/{j['id']}/download/pdf").content.startswith(b'%PDF')
-        new = c.post(f"/api/jobs/{j['id']}/reprocess",json={}).json()
-        process_job(new['id'],paths,engine_factory=FakeEngine)
-        assert db.get(new['id'])['outputs']['pdf'] != db.get(j['id'])['outputs']['pdf']
-        config = c.get('/api/config/export').json()
-        assert c.post('/api/config/import',json=config).status_code == 200
-        assert c.put('/api/settings',json=config['settings'],headers={'Origin':'https://untrusted.invalid'}).status_code==403
+        j = response.json()["jobs"][0]
+        assert c.post(
+            "/api/upload",
+            data={"profile": "small-standard"},
+            files=[("files", ("../bad.pdf", b"x"))],
+        ).json()["errors"]
+        process_job(j["id"], paths, engine_factory=FakeEngine)
+        assert c.get("/review/" + j["id"]).status_code == 200
+        assert c.get(f"/api/jobs/{j['id']}/pages/1").json()["lines"]
+        assert c.get(f"/api/jobs/{j['id']}/download/pdf").content.startswith(b"%PDF")
+        new = c.post(f"/api/jobs/{j['id']}/reprocess", json={}).json()
+        process_job(new["id"], paths, engine_factory=FakeEngine)
+        assert db.get(new["id"])["outputs"]["pdf"] != db.get(j["id"])["outputs"]["pdf"]
+        config = c.get("/api/config/export").json()
+        assert c.post("/api/config/import", json=config).status_code == 200
+        assert (
+            c.put(
+                "/api/settings",
+                json=config["settings"],
+                headers={"Origin": "https://untrusted.invalid"},
+            ).status_code
+            == 403
+        )
 
 
 def test_watcher_stability_and_failed_no_retry(paths, db):
     service = Service(paths)
-    settings = db.settings(); settings.stable_seconds=1; settings.reconcile_seconds=1; settings.paused=True; db.save_settings(settings)
+    settings = db.settings()
+    settings.stable_seconds = 1
+    settings.reconcile_seconds = 1
+    settings.paused = True
+    db.save_settings(settings)
     service.start()
     try:
-        p = paths.input / 'slow.pdf'; p.write_bytes(b'a')
-        time.sleep(.65); p.write_bytes(b'ab')
-        time.sleep(.65); assert not db.jobs()
-        deadline=time.monotonic()+5
-        while not db.jobs() and time.monotonic()<deadline: time.sleep(.1)
-        j = db.jobs()[0]; db.update(j['id'],state='failed')
-        service._reconcile(); time.sleep(1.4)
+        p = paths.input / "slow.pdf"
+        p.write_bytes(b"a")
+        time.sleep(0.65)
+        p.write_bytes(b"ab")
+        time.sleep(0.65)
+        assert not db.jobs()
+        deadline = time.monotonic() + 5
+        while not db.jobs() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        j = db.jobs()[0]
+        db.update(j["id"], state="failed")
+        service._reconcile()
+        time.sleep(1.4)
         assert len(db.jobs()) == 1
-        (paths.input / '.partial.pdf').write_bytes(b'x')
-    finally: service.stop()
+        (paths.input / ".partial.pdf").write_bytes(b"x")
+    finally:
+        service.stop()
 
 
 def test_encrypted_corrupt_input_retained(paths, db):
-    src = paths.input/'corrupt.pdf'; src.write_bytes(b'corrupt')
-    j=db.enqueue(src,src.name,fingerprint(src))
-    with pytest.raises(Exception): process_job(j['id'],paths,engine_factory=FakeEngine)
+    src = paths.input / "corrupt.pdf"
+    src.write_bytes(b"corrupt")
+    j = db.enqueue(src, src.name, fingerprint(src))
+    with pytest.raises(Exception):
+        process_job(j["id"], paths, engine_factory=FakeEngine)
     assert src.exists() and not list(paths.originals.iterdir())
 
 
 @pytest.mark.integration
 def test_real_ocr(paths, db):
-    models = Path(os.getenv('TEST_MODELS','.models')).absolute()
-    if not models.exists(): pytest.skip('Run prepare_models.py first')
-    paths.models=models
-    j=enqueue(paths,db,image=True)
-    process_job(j['id'],paths)
-    j=db.get(j['id']); assert j['state']=='completed'
-    report=json.loads(Path(j['outputs']['json']).read_text())
-    assert any('RAILWAY' in l['text'] for l in report['pages'][0]['lines'])
+    models = Path(os.getenv("TEST_MODELS", ".models")).absolute()
+    if not models.exists():
+        pytest.skip("Run prepare_models.py first")
+    paths.models = models
+    j = enqueue(paths, db, image=True)
+    process_job(j["id"], paths)
+    j = db.get(j["id"])
+    assert j["state"] == "completed"
+    report = json.loads(Path(j["outputs"]["json"]).read_text())
+    assert any("RAILWAY" in line["text"] for line in report["pages"][0]["lines"])

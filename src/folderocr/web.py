@@ -1,22 +1,24 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import io
 import json
 import os
 import re
-import time
 import uuid
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import ValidationError
 
 from .config import Paths, Profile, Settings
 from .db import ACTIVE, TERMINAL
@@ -48,8 +50,13 @@ def create_app(paths: Paths | None = None, background=True):
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             origin = request.headers.get("origin")
             expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
-            if request.headers.get("sec-fetch-site") == "cross-site" or (origin and origin != expected):
-                return JSONResponse({"detail": "Use the dashboard's own origin for changes"}, status_code=403)
+            if request.headers.get("sec-fetch-site") == "cross-site" or (
+                origin and origin != expected
+            ):
+                return JSONResponse(
+                    {"detail": "Use the dashboard's own origin for changes"},
+                    status_code=403,
+                )
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
@@ -61,30 +68,45 @@ def create_app(paths: Paths | None = None, background=True):
 
     def get_job(job_id):
         value = service.db.get(job_id)
-        if not value: raise HTTPException(404, "Job not found")
+        if not value:
+            raise HTTPException(404, "Job not found")
         return value
 
     def original_source(job):
-        for path in (job.get("archive"), str(paths.work / job["id"] / ("source" + Path(job["source"]).suffix.lower())), job["source"]):
-            if path and Path(path).is_file(): return Path(path)
+        for path in (
+            job.get("archive"),
+            str(
+                paths.work / job["id"] / ("source" + Path(job["source"]).suffix.lower())
+            ),
+            job["source"],
+        ):
+            if path and Path(path).is_file():
+                return Path(path)
         raise HTTPException(404, "Source is not currently available")
 
     def page_record(job, number):
-        if number < 1 or number > job["total_pages"]: raise HTTPException(404, "Page not found")
+        if number < 1 or number > job["total_pages"]:
+            raise HTTPException(404, "Page not found")
         checkpoint = paths.work / job["id"] / f"page-{number:06}.json"
-        if checkpoint.exists(): return json.loads(checkpoint.read_text(encoding="utf-8"))
+        if checkpoint.exists():
+            return json.loads(checkpoint.read_text(encoding="utf-8"))
         output = job.get("outputs", {}).get("json")
         if output and Path(output).exists():
-            return json.loads(Path(output).read_text(encoding="utf-8"))["pages"][number - 1]
+            return json.loads(Path(output).read_text(encoding="utf-8"))["pages"][
+                number - 1
+            ]
         raise HTTPException(409, "This page has not finished processing")
 
     def open_source(job):
         import pymupdf as fitz
+
         source = original_source(job)
-        if source.suffix.lower() == ".pdf": return fitz.open(source)
+        if source.suffix.lower() == ".pdf":
+            return fitz.open(source)
         normalized = paths.data / "previews" / (job["id"] + "-source.pdf")
         if not normalized.exists():
             from .pdf import image_to_pdf
+
             image_to_pdf(source, normalized, job["image_dpi"])
         return fitz.open(normalized)
 
@@ -92,12 +114,18 @@ def create_app(paths: Paths | None = None, background=True):
     @app.get("/history", response_class=HTMLResponse)
     @app.get("/settings", response_class=HTMLResponse)
     def index(request: Request):
-        return templates.TemplateResponse(request=request, name="index.html", context={"view": request.url.path.strip("/") or "queue"})
+        return templates.TemplateResponse(
+            request=request,
+            name="index.html",
+            context={"view": request.url.path.strip("/") or "queue"},
+        )
 
     @app.get("/review/{job_id}", response_class=HTMLResponse)
     def review(request: Request, job_id: str):
         job = get_job(job_id)
-        return templates.TemplateResponse(request=request, name="review.html", context={"job": job})
+        return templates.TemplateResponse(
+            request=request, name="review.html", context={"job": job}
+        )
 
     @app.get("/healthz")
     def health():
@@ -106,12 +134,19 @@ def create_app(paths: Paths | None = None, background=True):
 
     @app.get("/api/status")
     def status():
-        return {"settings": service.db.settings().model_dump(), "profiles": service.db.profiles(),
-                "paths": paths.public(), "health": service.health(), "metrics": service.metrics()}
+        return {
+            "settings": service.db.settings().model_dump(),
+            "profiles": service.db.profiles(),
+            "paths": paths.public(),
+            "health": service.health(),
+            "metrics": service.metrics(),
+        }
 
     @app.get("/api/jobs")
     def jobs(history: bool = False, limit: int = 100):
-        return service.db.jobs(TERMINAL if history else ACTIVE, limit=max(1, min(limit, 1000)))
+        return service.db.jobs(
+            TERMINAL if history else ACTIVE, limit=max(1, min(limit, 1000))
+        )
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str):
@@ -121,50 +156,98 @@ def create_app(paths: Paths | None = None, background=True):
     def cancel(job_id: str):
         value = get_job(job_id)
         if value["state"] in {"publishing", "archiving"}:
-            raise HTTPException(409, "Publishing/archiving must finish to protect the original; pause the queue instead")
-        if value["state"] in TERMINAL: raise HTTPException(409, "Job is already finished")
+            raise HTTPException(
+                409,
+                "Publishing/archiving must finish to protect the original; pause the queue instead",
+            )
+        if value["state"] in TERMINAL:
+            raise HTTPException(409, "Job is already finished")
         changes = {"cancel_requested": True}
-        if value["state"] == "queued": changes.update(state="cancelled", stage="Cancelled")
+        if value["state"] == "queued":
+            changes.update(state="cancelled", stage="Cancelled")
         return service.db.update(job_id, **changes)
 
     @app.post("/api/jobs/{job_id}/retry")
     def retry(job_id: str):
         value = get_job(job_id)
-        if value["state"] not in {"failed", "cancelled"}: raise HTTPException(409, "Only failed/cancelled jobs can be retried")
+        if value["state"] not in {"failed", "cancelled"}:
+            raise HTTPException(409, "Only failed/cancelled jobs can be retried")
         source = Path(value["source"])
-        if not value.get("source_hash") and (not source.exists() or fingerprint(source) != value["fingerprint"]):
-            raise HTTPException(409, "Input changed; let the watcher ingest its new version")
-        return service.db.update(job_id, state="queued", stage="Queued for retry", error=None, cancel_requested=False,
-                                 resources=service.db.settings().resources.model_dump(), force_cpu=False,
-                                 fallback_reason=None, attempt=value["attempt"] + 1)
+        if not value.get("source_hash") and (
+            not source.exists() or fingerprint(source) != value["fingerprint"]
+        ):
+            raise HTTPException(
+                409, "Input changed; let the watcher ingest its new version"
+            )
+        return service.db.update(
+            job_id,
+            state="queued",
+            stage="Queued for retry",
+            error=None,
+            cancel_requested=False,
+            resources=service.db.settings().resources.model_dump(),
+            force_cpu=False,
+            fallback_reason=None,
+            attempt=value["attempt"] + 1,
+        )
 
     @app.post("/api/jobs/{job_id}/reprocess")
     async def reprocess(request: Request, job_id: str):
         value = get_job(job_id)
-        if value["state"] != "completed": raise HTTPException(409, "Reprocess uses a completed job's archived original")
+        if value["state"] != "completed":
+            raise HTTPException(
+                409, "Reprocess uses a completed job's archived original"
+            )
         body = await request.json()
         source = Path(value["archive"])
-        new = service.db.enqueue(source, value["relative"], fingerprint(source), body.get("profile"), reprocess=True)
-        if not new: raise HTTPException(409, "That original is already being processed")
+        new = service.db.enqueue(
+            source,
+            value["relative"],
+            fingerprint(source),
+            body.get("profile"),
+            reprocess=True,
+        )
+        if not new:
+            raise HTTPException(409, "That original is already being processed")
         return new
 
     @app.get("/api/jobs/{job_id}/log", response_class=Response)
     def log(job_id: str):
         get_job(job_id)
         path = paths.data / "logs" / f"{job_id}.log"
-        text = path.read_text(encoding="utf-8", errors="replace")[-200000:] if path.exists() else "No worker log yet."
+        text = (
+            path.read_text(encoding="utf-8", errors="replace")[-200000:]
+            if path.exists()
+            else "No worker log yet."
+        )
         return Response(text, media_type="text/plain")
 
     @app.get("/api/jobs/{job_id}/download/{kind}")
     def download(job_id: str, kind: str):
         value = get_job(job_id)
-        if kind == "original": source = original_source(value)
+        if kind == "original":
+            source = original_source(value)
         elif kind in {"pdf", "text", "json"}:
             source = Path(value.get("outputs", {}).get(kind, "__not_available__"))
-        else: raise HTTPException(404)
-        if not source.is_file(): raise HTTPException(404, "Output is not available")
-        media = "application/pdf" if kind == "pdf" else "application/json" if kind == "json" else "text/plain" if kind == "text" else None
-        return FileResponse(source, filename=source.name, media_type=media, content_disposition_type="inline" if kind == "pdf" else "attachment")
+        else:
+            raise HTTPException(404)
+        if not source.is_file():
+            raise HTTPException(404, "Output is not available")
+        media = (
+            "application/pdf"
+            if kind == "pdf"
+            else "application/json"
+            if kind == "json"
+            else "text/plain"
+            if kind == "text"
+            else None
+        )
+        return FileResponse(
+            source,
+            filename=source.name,
+            media_type=media,
+            content_disposition_type="inline" if kind == "pdf" else "attachment",
+        )
 
     @app.get("/api/jobs/{job_id}/pages/{number}")
     def page(job_id: str, number: int):
@@ -173,7 +256,8 @@ def create_app(paths: Paths | None = None, background=True):
     @app.get("/api/jobs/{job_id}/pages/{number}/source.png")
     def source_image(job_id: str, number: int, dpi: int = 150):
         value = get_job(job_id)
-        if number < 1 or number > value["total_pages"]: raise HTTPException(404)
+        if number < 1 or number > value["total_pages"]:
+            raise HTTPException(404)
         with pdf_lock, open_source(value) as doc:
             pix = doc[number - 1].get_pixmap(dpi=max(72, min(dpi, 300)))
             return Response(pix.tobytes("png"), media_type="image/png")
@@ -193,30 +277,54 @@ def create_app(paths: Paths | None = None, background=True):
 
     @app.put("/api/profiles/{profile_id}")
     def save_profile(profile_id: str, value: Profile):
-        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", profile_id): raise ValueError("Use letters, numbers, dashes and underscores for a profile ID")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", profile_id):
+            raise ValueError(
+                "Use letters, numbers, dashes and underscores for a profile ID"
+            )
         service.db.save_profile(profile_id, value)
         return value.model_dump()
 
     @app.get("/api/config/export")
     def export():
-        return JSONResponse(service.db.export_config(), headers={"Content-Disposition": 'attachment; filename="folder-ocr-config.json"'})
+        return JSONResponse(
+            service.db.export_config(),
+            headers={
+                "Content-Disposition": 'attachment; filename="folder-ocr-config.json"'
+            },
+        )
 
     @app.post("/api/config/import")
     async def import_config(request: Request):
         raw = await request.body()
-        if len(raw) > 1024 * 1024: raise HTTPException(413, "Configuration is too large")
+        if len(raw) > 1024 * 1024:
+            raise HTTPException(413, "Configuration is too large")
         service.db.import_config(json.loads(raw))
         return {"ok": True}
 
     @app.post("/api/upload")
     async def upload(files: list[UploadFile] = File(...), profile: str = Form(...)):
-        if profile not in service.db.profiles(): raise HTTPException(422, "Unknown profile")
+        if profile not in service.db.profiles():
+            raise HTTPException(422, "Unknown profile")
         settings = service.db.settings()
         accepted, errors = [], []
         for file in files:
             name = file.filename or ""
-            if not name or name in {".", ".."} or "/" in name or "\\" in name or name.startswith(".") or Path(name).suffix.lower() not in SUPPORTED:
-                errors.append({"name": name, "error": "Supported types: PDF, JPEG, PNG and TIFF; use a plain filename"}); await file.close(); continue
+            if (
+                not name
+                or name in {".", ".."}
+                or "/" in name
+                or "\\" in name
+                or name.startswith(".")
+                or Path(name).suffix.lower() not in SUPPORTED
+            ):
+                errors.append(
+                    {
+                        "name": name,
+                        "error": "Supported types: PDF, JPEG, PNG and TIFF; use a plain filename",
+                    }
+                )
+                await file.close()
+                continue
             token = uuid.uuid4().hex
             temporary = paths.data / "uploads" / (token + ".partial")
             receipt = temporary.with_suffix(".json")
@@ -226,27 +334,42 @@ def create_app(paths: Paths | None = None, background=True):
                 with temporary.open("xb") as writer:
                     while chunk := await file.read(1024 * 1024):
                         size += len(chunk)
-                        if size > settings.max_upload_mb * 1048576: raise ValueError("File exceeds configured upload limit")
+                        if size > settings.max_upload_mb * 1048576:
+                            raise ValueError("File exceeds configured upload limit")
                         writer.write(chunk)
-                    writer.flush(); os.fsync(writer.fileno())
-                if not size: raise ValueError("Empty upload")
+                    writer.flush()
+                    os.fsync(writer.fileno())
+                if not size:
+                    raise ValueError("Empty upload")
                 target = contained(paths.input, name)
-                if target.exists(): target = target.with_name(target.stem + "__" + token[:8] + target.suffix)
+                if target.exists():
+                    target = target.with_name(
+                        target.stem + "__" + token[:8] + target.suffix
+                    )
                 atomic_json(receipt, {"path": str(target), "profile": profile})
                 # Upload staging and input may be independent filesystems.
                 pending = target.with_name("." + target.name + ".upload-" + token)
                 import shutil
+
                 await asyncio.to_thread(shutil.copyfile, temporary, pending)
-                with pending.open("r+b") as stream: os.fsync(stream.fileno())
+                with pending.open("r+b") as stream:
+                    os.fsync(stream.fileno())
                 publish(pending, target)
-                job = service.db.enqueue(target, str(target.relative_to(paths.input)), fingerprint(target), profile)
-                if not job: raise ValueError("Input already has an active job")
+                job = service.db.enqueue(
+                    target,
+                    str(target.relative_to(paths.input)),
+                    fingerprint(target),
+                    profile,
+                )
+                if not job:
+                    raise ValueError("Input already has an active job")
                 accepted.append(job)
                 receipt.unlink(missing_ok=True)
             except Exception as error:
                 errors.append({"name": name, "error": str(error)})
             finally:
-                if pending: pending.unlink(missing_ok=True)
+                if pending:
+                    pending.unlink(missing_ok=True)
                 temporary.unlink(missing_ok=True)
                 await file.close()
         return {"jobs": accepted, "errors": errors}
@@ -264,56 +387,90 @@ def create_app(paths: Paths | None = None, background=True):
                 else:
                     yield ": heartbeat\n\n"
                 await asyncio.sleep(1)
-        return StreamingResponse(generate(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     def render_preview(job_id, number, profile_data):
         import pymupdf as fitz
-        from .pdf import optimize_images, output_page, raster_for_ocr, rotation_transform
+        from .pdf import (
+            optimize_images,
+            output_page,
+            raster_for_ocr,
+        )
+
         profile = Profile.model_validate(profile_data)
         job = get_job(job_id)
         token = uuid.uuid4().hex
         folder = paths.data / "previews" / token
         folder.mkdir()
         with open_source(job) as source:
-            if not 1 <= number <= len(source): raise ValueError("Page not found")
+            if not 1 <= number <= len(source):
+                raise ValueError("Page not found")
             page = source[number - 1]
             page.remove_rotation()
-            angle = 0.
+            angle = 0.0
             if profile.deskew != "off":
                 working, _, angle = raster_for_ocr(page, profile)
                 # OCR-only view shows the working image without changing PDF output.
                 if profile.deskew == "ocr":
                     import cv2
+
                     cv2.imwrite(str(folder / "working.png"), working)
             record = {"deskew_angle": angle, "added_lines": []}
             out = output_page(source, number - 1, record, profile)
-            out.save(folder / "before-optimize.pdf"); out.close()
-            optimize_images(folder / "before-optimize.pdf", folder / "preview.pdf", profile)
+            out.save(folder / "before-optimize.pdf")
+            out.close()
+            optimize_images(
+                folder / "before-optimize.pdf", folder / "preview.pdf", profile
+            )
             with fitz.open(folder / "preview.pdf") as final:
                 final[0].get_pixmap(dpi=150).save(folder / "after.png")
             page.get_pixmap(dpi=150).save(folder / "before.png")
-        return {"token": token, "before": f"/api/previews/{token}/before.png", "after": f"/api/previews/{token}/after.png",
-                "working": f"/api/previews/{token}/working.png" if (folder / "working.png").exists() else None,
-                "pdf": f"/api/previews/{token}/preview.pdf", "angle": angle,
-                "bytes": (folder / "preview.pdf").stat().st_size, "scope": "Selected page only; not an estimate of full-document size"}
+        return {
+            "token": token,
+            "before": f"/api/previews/{token}/before.png",
+            "after": f"/api/previews/{token}/after.png",
+            "working": f"/api/previews/{token}/working.png"
+            if (folder / "working.png").exists()
+            else None,
+            "pdf": f"/api/previews/{token}/preview.pdf",
+            "angle": angle,
+            "bytes": (folder / "preview.pdf").stat().st_size,
+            "scope": "Selected page only; not an estimate of full-document size",
+        }
 
     @app.post("/api/jobs/{job_id}/preview")
     async def preview(request: Request, job_id: str):
         value = await request.json()
         get_job(job_id)
-        if preview_lock.locked(): raise HTTPException(409, "Another preview is currently running")
+        if preview_lock.locked():
+            raise HTTPException(409, "Another preview is currently running")
         async with preview_lock:
+
             def guarded():
                 with pdf_lock:
-                    return render_preview(job_id, int(value.get("page", 1)), value["profile"])
+                    return render_preview(
+                        job_id, int(value.get("page", 1)), value["profile"]
+                    )
+
             return await asyncio.to_thread(guarded)
 
     @app.get("/api/previews/{token}/{name}")
     def preview_file(token: str, name: str):
-        if not re.fullmatch("[a-f0-9]{32}", token) or name not in {"before.png", "after.png", "working.png", "preview.pdf"}:
+        if not re.fullmatch("[a-f0-9]{32}", token) or name not in {
+            "before.png",
+            "after.png",
+            "working.png",
+            "preview.pdf",
+        }:
             raise HTTPException(404)
         path = paths.data / "previews" / token / name
-        if not path.exists(): raise HTTPException(404)
+        if not path.exists():
+            raise HTTPException(404)
         return FileResponse(path)
 
     return app
