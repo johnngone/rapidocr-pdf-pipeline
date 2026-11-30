@@ -40,7 +40,7 @@ def create_app(paths: Paths | None = None, background=True):
         yield
         service.stop()
 
-    app = FastAPI(title="PDF Folder OCR", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="PDF Folder OCR", version="0.2.0", lifespan=lifespan)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=PACKAGE / "templates")
@@ -117,7 +117,7 @@ def create_app(paths: Paths | None = None, background=True):
         return templates.TemplateResponse(
             request=request,
             name="index.html",
-            context={"view": request.url.path.strip("/") or "queue"},
+            context={"view": request.url.path.strip("/") or "home"},
         )
 
     @app.get("/review/{job_id}", response_class=HTMLResponse)
@@ -302,9 +302,18 @@ def create_app(paths: Paths | None = None, background=True):
         return {"ok": True}
 
     @app.post("/api/upload")
-    async def upload(files: list[UploadFile] = File(...), profile: str = Form(...)):
+    async def upload(
+        files: list[UploadFile] = File(...),
+        profile: str = Form(...),
+        profile_options: str | None = Form(None),
+    ):
         if profile not in service.db.profiles():
             raise HTTPException(422, "Unknown profile")
+        snapshot = (
+            Profile.model_validate_json(profile_options).model_dump()
+            if profile_options is not None
+            else None
+        )
         settings = service.db.settings()
         accepted, errors = [], []
         for file in files:
@@ -346,7 +355,14 @@ def create_app(paths: Paths | None = None, background=True):
                     target = target.with_name(
                         target.stem + "__" + token[:8] + target.suffix
                     )
-                atomic_json(receipt, {"path": str(target), "profile": profile})
+                atomic_json(
+                    receipt,
+                    {
+                        "path": str(target),
+                        "profile": profile,
+                        "profile_snapshot": snapshot,
+                    },
+                )
                 # Upload staging and input may be independent filesystems.
                 pending = target.with_name("." + target.name + ".upload-" + token)
                 import shutil
@@ -360,6 +376,7 @@ def create_app(paths: Paths | None = None, background=True):
                     str(target.relative_to(paths.input)),
                     fingerprint(target),
                     profile,
+                    profile_snapshot=snapshot,
                 )
                 if not job:
                     raise ValueError("Input already has an active job")

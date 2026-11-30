@@ -136,6 +136,7 @@ class Service:
                         str(path.relative_to(self.paths.input)),
                         fingerprint(path),
                         value["profile"],
+                        profile_snapshot=value.get("profile_snapshot"),
                     )
                 receipt.unlink()
             except Exception:

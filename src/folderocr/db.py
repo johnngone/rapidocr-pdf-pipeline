@@ -73,7 +73,7 @@ class Database:
     def profiles(self):
         with self.connection() as con:
             return {
-                row[0]: json.loads(row[1])
+                row[0]: Profile.model_validate_json(row[1]).model_dump()
                 for row in con.execute("SELECT id,body FROM profiles ORDER BY id")
             }
 
@@ -138,12 +138,16 @@ class Database:
         signature: str,
         profile_id=None,
         reprocess=False,
+        profile_snapshot=None,
     ):
         settings = self.settings()
         key = profile_id or settings.default_profile
         profiles = self.profiles()
         if key not in profiles:
             raise ValueError("Unknown profile")
+        selected = Profile.model_validate(
+            profile_snapshot if profile_snapshot is not None else profiles[key]
+        ).model_dump()
         now = time.time()
         job = {
             "id": uuid.uuid4().hex,
@@ -155,9 +159,9 @@ class Database:
             "created": now,
             "updated": now,
             "profile_id": key,
-            "profile": profiles[key],
+            "profile": selected,
             "resources": settings.resources.model_dump(),
-            "image_dpi": settings.image_dpi,
+            "image_dpi": selected["image_dpi"] or settings.image_dpi,
             "minimum_free_mb": settings.minimum_free_mb,
             "page": 0,
             "total_pages": 0,

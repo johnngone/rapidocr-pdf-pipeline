@@ -1,10 +1,7 @@
-Initial local OCR pipeline release for Linux amd64.
+Home now combines drag-and-drop uploads, file browsing and processing profiles. Profile edits can be saved in place or under a new name. Queue and worker resource settings remain global on Settings.
 
-- Watched folders, uploads, persistent queue and verified original archiving.
-- Searchable PDFs, text and coordinate sidecars; source/text review.
-- Small/Medium OCR profiles, image preservation, compression and deskew controls.
-- CPU and isolated experimental CUDA worker in one image.
+The interface uses square controls, plain blue links and fewer explanatory labels. The Unraid template includes the appdata default and timezone example.
 
-GPU execution requires validation on the intended hardware. CPU release checks do not certify GPU compatibility. Use copies in separate test folders for initial rollout.
+GPU execution remains experimental pending target-hardware validation. Use separate test folders for rollout.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.1.0`. The attached image digest identifies the exact build. The attached Compose file and Unraid template use the versioned image.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.0`. The attached Compose file and Unraid template use this version. The image digest and asset checksums identify the exact release.

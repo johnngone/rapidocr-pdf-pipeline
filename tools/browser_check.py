@@ -80,9 +80,102 @@ def main():
                 page.get_by_role("button", name="Save settings", exact=True).click()
                 page.wait_for_selector('#notice:text("Settings saved.")')
                 assert db.settings().resources.cpu_threads == 3
+                assert (
+                    page.locator(
+                        "#profile-picker, [name=ocr_dpi], [name=image_dpi]"
+                    ).count()
+                    == 0
+                )
+                page.screenshot(path=str(root / f"{mode}-settings.png"), full_page=True)
+                page.goto(base)
+                page.wait_for_selector("[name=ocr_dpi]")
+                assert page.get_by_role("heading", name="Home", exact=True).is_visible()
+                assert page.locator("[name=cpu_threads], #settings-form").count() == 0
+                page.locator("#profile-picker").select_option("small-standard")
+                original = db.profiles()["small-standard"]["ocr_dpi"]
+                dpi = "420" if mode == "desktop" else "480"
+                page.locator("[name=ocr_dpi]").fill(dpi)
+                page.locator("[name=image_dpi]").fill("150")
+                assert page.locator("#save-profile").is_enabled()
+                payload = Path(db.get(job["id"])["archive"]).read_bytes()
+                page.locator("#files").set_input_files(
+                    {
+                        "name": f"browse-{mode}.pdf",
+                        "mimeType": "application/pdf",
+                        "buffer": payload,
+                    }
+                )
+                page.locator("#upload-submit").click()
+                page.wait_for_selector('#upload-message:text("1 queued")')
+                queued = next(
+                    j for j in db.jobs() if j["relative"] == f"browse-{mode}.pdf"
+                )
+                assert (
+                    queued["profile"]["ocr_dpi"] == int(dpi)
+                    and queued["image_dpi"] == 150
+                )
+                assert queued["resources"]["cpu_threads"] == 3
+                assert db.profiles()["small-standard"]["ocr_dpi"] == original
+                page.locator("#save-profile").click()
+                page.wait_for_selector('#notice:text("Profile saved.")')
+                assert db.profiles()["small-standard"]["ocr_dpi"] == int(dpi)
+                assert page.locator("#save-profile").is_disabled()
                 page.locator("#profile-picker").select_option("compact-grayscale")
                 assert page.locator("[name=codec]").input_value() == "jpeg"
-                page.screenshot(path=str(root / f"{mode}-settings.png"), full_page=True)
+                page.locator("[name=output_dpi]").fill("")
+                assert db.settings().resources.cpu_threads == 3
+                page.locator("#save-new").click()
+                assert page.locator("#save-new").is_hidden()
+                page.get_by_placeholder("Profile name").fill(mode + " profile")
+                page.get_by_placeholder("Profile name").press("Enter")
+                page.wait_for_function(
+                    "name => document.querySelector('#profile-picker').selectedOptions[0].textContent === name",
+                    arg=mode + " profile",
+                )
+                saved_id = page.locator("#profile-picker").input_value()
+                assert db.profiles()[saved_id]["output_dpi"] is None
+                page.wait_for_function(
+                    "() => document.querySelector('#new-profile-name').hidden"
+                )
+                page.reload()
+                page.wait_for_selector("[name=ocr_dpi]")
+                assert page.locator("#profile-picker").input_value() == saved_id
+                assert db.settings().resources.cpu_threads == 3
+                transfer = page.evaluate_handle(
+                    "([data,name]) => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(data)], name, {type:'application/pdf'})); return d; }",
+                    [list(payload), f"drop-{mode}.pdf"],
+                )
+                page.locator("#drop-zone").dispatch_event(
+                    "dragover", {"dataTransfer": transfer}
+                )
+                assert "dragging" in page.locator("#drop-zone").get_attribute("class")
+                page.locator("#drop-zone").dispatch_event(
+                    "drop", {"dataTransfer": transfer}
+                )
+                assert (
+                    page.locator("#files").evaluate("e => e.files[0].name")
+                    == f"drop-{mode}.pdf"
+                )
+                page.locator("#upload-submit").click()
+                page.wait_for_selector('#upload-message:text("1 queued")')
+                queued = next(
+                    j for j in db.jobs() if j["relative"] == f"drop-{mode}.pdf"
+                )
+                assert (
+                    queued["profile_id"] == saved_id
+                    and queued["resources"]["cpu_threads"] == 3
+                )
+                assert (
+                    page.locator("#drop-zone").evaluate(
+                        "e => getComputedStyle(e).borderRadius"
+                    )
+                    == "0px"
+                )
+                assert "trusted LAN" not in page.locator("footer").inner_text()
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= innerWidth+1"
+                )
+                page.screenshot(path=str(root / f"{mode}-home.png"), full_page=True)
                 page.goto(base + "/review/" + job["id"])
                 page.wait_for_selector("#text-pane text", state="attached")
                 page.locator("#boxes").check()
@@ -107,7 +200,7 @@ def main():
             browser.close()
             assert not errors, errors
         print(
-            "Browser acceptance passed: desktop/mobile, live events, settings persistence, page review, preview."
+            "Browser acceptance passed: desktop/mobile, drag/drop, browse, profile save/create, global resources, live events, review, preview."
         )
     finally:
         server.should_exit = True

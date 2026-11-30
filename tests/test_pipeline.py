@@ -237,6 +237,77 @@ def test_upload_settings_reprocess(paths, db):
         )
 
 
+def test_upload_profile_edits_do_not_change_global_resources(paths, db):
+    settings = db.settings()
+    settings.resources.cpu_threads = 3
+    db.save_settings(settings)
+    saved = db.profiles()["small-standard"]
+    draft = {**saved, "ocr_dpi": 420, "image_dpi": 150}
+    source = make_pdf(paths.data / "fixture.pdf")
+    with TestClient(create_app(paths, background=False)) as client:
+        response = client.post(
+            "/api/upload",
+            data={"profile": "small-standard", "profile_options": json.dumps(draft)},
+            files={"files": ("draft.pdf", source.read_bytes(), "application/pdf")},
+        )
+        job = response.json()["jobs"][0]
+        assert job["profile"] == draft and job["image_dpi"] == 150
+        assert job["resources"]["cpu_threads"] == 3
+        assert db.profiles()["small-standard"] == saved
+        invalid = {**draft, "resources": {"cpu_threads": 12}}
+        response = client.post(
+            "/api/upload",
+            data={"profile": "small-standard", "profile_options": json.dumps(invalid)},
+            files={"files": ("invalid.pdf", source.read_bytes(), "application/pdf")},
+        )
+        assert (
+            response.status_code == 422 and not (paths.input / "invalid.pdf").exists()
+        )
+        assert db.settings().resources.cpu_threads == 3
+
+
+def test_legacy_profile_keeps_global_image_dpi(paths, db):
+    settings = db.settings()
+    settings.image_dpi = 240
+    db.save_settings(settings)
+    profile = db.profiles()["small-standard"]
+    del profile["image_dpi"]
+    with db.connection(True) as connection:
+        connection.execute(
+            "UPDATE profiles SET body=? WHERE id=?",
+            (json.dumps(profile), "small-standard"),
+        )
+    job = enqueue(paths, db)
+    assert job["image_dpi"] == 240 and job["profile"]["image_dpi"] is None
+
+
+def test_upload_receipt_recovers_unsaved_profile(paths, db):
+    settings = db.settings()
+    settings.paused = True
+    db.save_settings(settings)
+    source = make_pdf(paths.input / "recovered.pdf")
+    draft = {**db.profiles()["small-standard"], "confidence": 0.8}
+    receipt = paths.data / "uploads" / "receipt.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "path": str(source),
+                "profile": "small-standard",
+                "profile_snapshot": draft,
+            }
+        ),
+        encoding="utf8",
+    )
+    service = Service(paths)
+    service.start()
+    try:
+        assert not receipt.exists()
+        assert db.jobs()[0]["profile"] == draft
+        assert db.profiles()["small-standard"]["confidence"] == 0.5
+    finally:
+        service.stop()
+
+
 def test_watcher_stability_and_failed_no_retry(paths, db):
     service = Service(paths)
     settings = db.settings()

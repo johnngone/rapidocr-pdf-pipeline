@@ -199,7 +199,7 @@ async function boot() {
         profile: profiles[$("#preview-profile").value],
       });
       $("#preview-info").textContent =
-        `${p.angle.toFixed(2)}° · ${(p.bytes / 1024).toFixed(0)} KiB · ${p.scope}`;
+        `${p.angle.toFixed(2)}° · ${(p.bytes / 1024).toFixed(0)} KiB`;
       let root = $("#preview-images");
       root.replaceChildren();
       for (const [label, url] of [

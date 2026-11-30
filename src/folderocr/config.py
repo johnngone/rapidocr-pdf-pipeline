@@ -15,6 +15,7 @@ class Profile(StrictModel):
     name: str = Field(min_length=1, max_length=100)
     model: Literal["small", "medium"] = "small"
     ocr_dpi: int = Field(default=300, ge=100, le=1200)
+    image_dpi: int | None = Field(default=None, ge=72, le=1200)
     detection_size: int = Field(default=736, ge=320, le=4096)
     detection_limit: Literal["min", "max"] = "min"
     recognition_max_side: int = Field(default=2000, ge=640, le=6000)

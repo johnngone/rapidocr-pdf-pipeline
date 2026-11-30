@@ -73,10 +73,11 @@ const labels = {
   orientation: "Classify line orientation",
   existing_text: "Existing text",
   image_mode: "Image processing",
-  output_dpi: "Maximum output DPI (blank = unchanged)",
+  output_dpi: "Maximum output DPI",
   jpeg_subsampling: "JPEG color subsampling",
+  jpeg_quality: "JPEG quality",
   gray4: "16-shade grayscale",
-  deskew_angle: "Manual angle, ±5° (blank = automatic)",
+  deskew_angle: "Deskew angle (°)",
   cpu_threads: "CPU threads per worker",
   concurrency: "Concurrent documents",
   gpu_concurrency: "Concurrent GPU documents",
@@ -113,15 +114,22 @@ function formFields(target, obj) {
         typeof val === "boolean"
           ? "checkbox"
           : typeof val === "number" ||
-              ["output_dpi", "deskew_angle"].includes(key)
+              ["output_dpi", "deskew_angle", "image_dpi"].includes(key)
             ? "number"
             : "text";
       input.step = "any";
       if (input.type === "checkbox") input.checked = val;
       else input.value = val ?? "";
+      if (key === "image_dpi") input.placeholder = state.settings.image_dpi;
+      if (key === "deskew_angle") input.placeholder = "Automatic";
+      if (key === "output_dpi") input.placeholder = "Unchanged";
     }
     input.name = key;
-    input.dataset.kind = val === null ? "nullable" : typeof val;
+    input.dataset.kind = ["image_dpi", "output_dpi", "deskew_angle"].includes(
+      key,
+    )
+      ? "nullable"
+      : typeof val;
     label.append(input);
     target.append(label);
   }
@@ -172,71 +180,135 @@ function compatibility() {
         ["gray4", "palette16", "palette256", "bilevel"].includes(color)) ||
       (o.value === "g4" && color !== "bilevel");
   if (codec.selectedOptions[0].disabled) codec.value = "auto";
+  f.querySelector("[name=deskew_angle]").disabled =
+    f.querySelector("[name=deskew]").value === "off";
 }
 function loadProfile() {
   profileID = $("#profile-picker").value;
-  formFields($("#profile-fields"), state.profiles[profileID]);
-  $("#profile-fields").onchange = compatibility;
+  const groups = {
+    OCR: [
+      "model",
+      "ocr_dpi",
+      "image_dpi",
+      "detection_size",
+      "detection_limit",
+      "recognition_max_side",
+      "confidence",
+      "orientation",
+      "existing_text",
+    ],
+    Images: [
+      "image_mode",
+      "color",
+      "codec",
+      "output_dpi",
+      "jpeg_quality",
+      "jpeg_subsampling",
+      "flate_level",
+      "dither",
+      "threshold",
+    ],
+    Deskew: ["deskew", "deskew_angle"],
+  };
+  $("#profile-fields").replaceChildren();
+  for (const [title, keys] of Object.entries(groups)) {
+    const group = el("fieldset"),
+      fields = el("div", undefined, "fields");
+    group.append(el("legend", title), fields);
+    formFields(
+      fields,
+      Object.fromEntries(
+        keys.map((key) => [key, state.profiles[profileID][key]]),
+      ),
+    );
+    $("#profile-fields").append(group);
+  }
+  newProfile(false);
   compatibility();
+  profileChanged();
 }
-function setupSettings() {
-  formFields($("#settings-fields"), state.settings);
-  let def = $("#settings-fields [name=default_profile]"),
-    sel = el("select");
-  sel.name = def.name;
-  sel.dataset.kind = "string";
-  def.replaceWith(sel);
-  profilesInto(sel);
-  formFields($("#resource-fields"), state.settings.resources);
+function currentProfile() {
+  const p = readFields($("#profile-fields"), state.profiles[profileID]);
+  if (p.image_mode !== "custom")
+    Object.assign(p, { color: "preserve", codec: "auto", output_dpi: null });
+  return p;
+}
+function profileChanged() {
+  $("#save-profile").disabled =
+    !$("#new-profile-name").hidden ||
+    JSON.stringify(currentProfile()) ===
+      JSON.stringify(state.profiles[profileID]);
+}
+function newProfile(show) {
+  for (const id of ["new-profile-name", "create-profile", "cancel-profile"])
+    $("#" + id).hidden = !show;
+  $("#save-new").hidden = show;
+  $("#new-profile-name").required = show;
+  $("#new-profile-name").value = "";
+  if (show) $("#new-profile-name").focus();
+  profileChanged();
+}
+async function saveSettings(changes) {
+  state.settings = await api("/api/settings", "PUT", {
+    ...(await api("/api/settings")),
+    ...changes,
+  });
+}
+function setupProfiles() {
   profilesInto($("#profile-picker"));
   loadProfile();
-  $("#profile-picker").onchange = loadProfile;
-  $("#settings-form").onsubmit = async (e) => {
-    e.preventDefault();
+  $("#profile-picker").onchange = async () => {
+    loadProfile();
     try {
-      const v = readFields($("#settings-fields"), state.settings);
-      v.resources = readFields($("#resource-fields"), state.settings.resources);
-      state.settings = await api("/api/settings", "PUT", v);
-      notice("Settings saved.");
+      await saveSettings({ default_profile: profileID });
     } catch (e) {
       notice(e.message);
     }
   };
+  $("#profile-fields").oninput = () => {
+    compatibility();
+    profileChanged();
+  };
+  $("#save-new").onclick = () => newProfile(true);
+  $("#cancel-profile").onclick = () => newProfile(false);
+  $("#save-profile").onclick = () => $("#profile-form").requestSubmit();
   $("#profile-form").onsubmit = async (e) => {
     e.preventDefault();
+    const creating = !$("#new-profile-name").hidden;
+    const p = currentProfile();
+    const id = creating
+      ? "profile-" +
+        Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) =>
+          n.toString(16).padStart(2, "0"),
+        ).join("")
+      : profileID;
+    if (creating) {
+      p.name = $("#new-profile-name").value.trim();
+      if (!p.name) return $("#new-profile-name").focus();
+    }
     try {
-      let p = readFields($("#profile-fields"), state.profiles[profileID]);
-      if (p.image_mode !== "custom")
-        Object.assign(p, {
-          color: "preserve",
-          codec: "auto",
-          output_dpi: null,
-        });
-      await api("/api/profiles/" + profileID, "PUT", p);
-      state.profiles[profileID] = p;
+      await api("/api/profiles/" + id, "PUT", p);
+      state.profiles[id] = p;
+      profilesInto($("#profile-picker"), id);
+      loadProfile();
+      if (creating) await saveSettings({ default_profile: id });
       notice("Profile saved.");
     } catch (e) {
       notice(e.message);
     }
   };
-  $("#clone").onclick = async () => {
-    const name = prompt("Name for the cloned profile");
-    if (!name) return;
-    const id = "profile-" + crypto.randomUUID().slice(0, 8);
+}
+function setupSettings() {
+  const { default_profile, image_dpi, ...global } = state.settings;
+  formFields($("#settings-fields"), global);
+  formFields($("#resource-fields"), state.settings.resources);
+  $("#settings-form").onsubmit = async (e) => {
+    e.preventDefault();
     try {
-      let p = readFields($("#profile-fields"), state.profiles[profileID]);
-      p.name = name;
-      if (p.image_mode !== "custom")
-        Object.assign(p, {
-          color: "preserve",
-          codec: "auto",
-          output_dpi: null,
-        });
-      await api("/api/profiles/" + id, "PUT", p);
-      state.profiles[id] = p;
-      profilesInto($("#profile-picker"), id);
-      loadProfile();
-      notice("Cloned profile saved.");
+      const v = readFields($("#settings-fields"), global);
+      v.resources = readFields($("#resource-fields"), state.settings.resources);
+      await saveSettings(v);
+      notice("Settings saved.");
     } catch (e) {
       notice(e.message);
     }
@@ -272,7 +344,16 @@ function renderJobs(jobs) {
     head.append(el("h2", j.relative), el("span", j.state, "badge " + j.state));
     card.append(head);
     let elapsed = j.elapsed || 0;
-    if (j.active_tick && ["staging", "processing", "verifying", "publishing", "archiving"].includes(j.state))
+    if (
+      j.active_tick &&
+      [
+        "staging",
+        "processing",
+        "verifying",
+        "publishing",
+        "archiving",
+      ].includes(j.state)
+    )
       elapsed += Math.max(0, Date.now() / 1000 - j.active_tick);
     let rate =
       j.completed_pages && elapsed ? (j.completed_pages / elapsed) * 60 : 0;
@@ -293,7 +374,10 @@ function renderJobs(jobs) {
       p,
       el(
         "div",
-        `${j.profile.name} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${j.resources.cpu_threads} CPU threads` + (j.runtime?.providers ? ` · ${[...new Set(j.runtime.providers.flat())].join(', ')}` : ''),
+        `${j.profile.name} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${j.resources.cpu_threads} CPU threads` +
+          (j.runtime?.providers
+            ? ` · ${[...new Set(j.runtime.providers.flat())].join(", ")}`
+            : ""),
         "muted",
       ),
     );
@@ -411,6 +495,7 @@ async function boot() {
   await refresh();
   if (!state) return;
   if ($("#settings-form")) setupSettings();
+  if ($("#profile-form")) setupProfiles();
   if ($("#pause"))
     $("#pause").onclick = async () => {
       try {
@@ -424,16 +509,34 @@ async function boot() {
       }
     };
   if ($("#upload")) {
-    profilesInto($("#upload-profile"));
+    const files = $("#files"),
+      drop = $("#drop-zone"),
+      submit = $("#upload-submit");
+    files.onchange = () =>
+      ($("#file-selection").textContent = Array.from(
+        files.files,
+        (f) => f.name,
+      ).join(", "));
+    for (const type of ["dragover", "dragleave", "drop"])
+      drop.addEventListener(type, (e) => {
+        e.preventDefault();
+        drop.classList.toggle("dragging", type === "dragover");
+        if (type === "drop" && e.dataTransfer.files.length) {
+          files.files = e.dataTransfer.files;
+          files.onchange();
+        }
+      });
     $("#upload").onsubmit = (e) => {
       e.preventDefault();
       const data = new FormData();
-      data.append("profile", $("#upload-profile").value);
-      for (const f of $("#files").files) data.append("files", f);
+      data.append("profile", profileID);
+      data.append("profile_options", JSON.stringify(currentProfile()));
+      for (const f of files.files) data.append("files", f);
       let x = new XMLHttpRequest();
       x.open("POST", "/api/upload");
-      $("#upload button").disabled = true;
+      submit.disabled = true;
       $("#upload-progress").hidden = false;
+      $("#upload-progress").value = 0;
       x.upload.onprogress = (e) => {
         if (e.lengthComputable)
           $("#upload-progress").value = (e.loaded / e.total) * 100;
@@ -449,15 +552,16 @@ async function boot() {
               ? " · " + r.errors.map((x) => x.name + ": " + x.error).join("; ")
               : "");
           $("#files").value = "";
+          files.onchange();
         } catch (e) {
           notice(e.message);
         }
-        $("#upload button").disabled = false;
+        submit.disabled = false;
         refresh();
       };
       x.onerror = () => {
         notice("Upload interrupted. Retry the upload.");
-        $("#upload button").disabled = false;
+        submit.disabled = false;
       };
       x.send(data);
     };
