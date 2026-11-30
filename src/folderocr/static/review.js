@@ -83,7 +83,7 @@ function render() {
         transform: `matrix(${u[0]} ${u[1]} ${v[0]} ${v[1]} ${q[0][0]} ${q[0][1]})`,
         x: 0,
         y: height * 0.82,
-        "font-family": "Arial, sans-serif",
+        "font-family": "sans-serif",
         "font-size": height,
         textLength: top,
         lengthAdjust: "spacingAndGlyphs",

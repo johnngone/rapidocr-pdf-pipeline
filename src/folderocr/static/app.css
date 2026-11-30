@@ -1,11 +1,3 @@
-:root {
-  font:
-    16px Arial,
-    sans-serif;
-  color: #111;
-  background: #fff;
-  line-height: 1.45;
-}
 * {
   box-sizing: border-box;
 }
@@ -13,11 +5,8 @@
   display: none !important;
 }
 body {
-  margin: 0;
-}
-a,
-a:visited {
-  color: #00e;
+  margin: 1rem;
+  overflow-wrap: anywhere;
 }
 header,
 nav,
@@ -27,196 +16,96 @@ nav,
 .job-head {
   display: flex;
   align-items: center;
-  gap: 1rem;
   flex-wrap: wrap;
+  gap: 0.75rem;
 }
 header {
-  padding: 1rem 1.5rem;
-  border-bottom: 1px solid #aaa;
-}
-.brand {
-  font-size: 1.1rem;
-  font-weight: bold;
+  border-bottom: 1px solid;
+  padding-bottom: 1rem;
 }
 #connection {
   margin-left: auto;
-  font-size: 0.85rem;
 }
 main {
-  max-width: 1200px;
+  max-width: 75rem;
   margin: auto;
-  padding: 1.5rem;
 }
-h1 {
-  font-size: 1.6rem;
-  margin: 0 0 1rem;
-}
-h2,
-legend {
-  font-size: 1.1rem;
-  font-weight: bold;
-}
-h2 {
-  margin: 0 0 0.75rem;
-}
-.heading {
+.heading,
+.job-head {
   justify-content: space-between;
-  margin: 2rem 0 1rem;
-}
-.heading h2 {
-  margin: 0;
 }
 section,
-.job {
-  margin: 1.5rem 0;
-  padding: 1rem 0;
-  border-bottom: 1px solid #bbb;
-}
+.job,
 fieldset {
   min-width: 0;
   margin: 1rem 0;
-  padding: 0.75rem 0;
-  border: 0;
-  border-top: 1px solid #bbb;
+}
+.job {
+  border-bottom: 1px solid;
+  padding-bottom: 1rem;
 }
 .fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 0.75rem 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.75rem 1rem;
 }
 label {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
-  font-size: 0.9rem;
-  margin: 0.4rem 0;
+  gap: 0.25rem;
+  margin: 0.5rem 0;
 }
 input,
 select,
 button {
-  font: inherit;
-  color: inherit;
   min-width: 0;
   max-width: 100%;
-  border: 1px solid #888;
   border-radius: 0;
-  padding: 0.4rem 0.5rem;
-  background: #fff;
 }
 input[type="checkbox"] {
-  width: 1.15rem;
-  height: 1.15rem;
-}
-button {
-  cursor: pointer;
-  background: #eee;
-}
-button:hover {
-  background: #ddd;
-}
-button:disabled,
-input:disabled,
-select:disabled {
-  color: #777;
-  background: #eee;
-  cursor: default;
-}
-input:focus-visible,
-select:focus-visible,
-button:focus-visible,
-a:focus-visible {
-  outline: 2px solid #00e;
-  outline-offset: 2px;
+  align-self: start;
 }
 .actions {
-  gap: 0.6rem;
   margin-top: 0.75rem;
 }
 .profile-picker {
   max-width: 26rem;
 }
 #drop-zone {
-  min-height: 230px;
-  border: 2px dotted #888;
+  min-height: 14rem;
+  border: 2px dotted;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 1rem;
-  padding: 1.5rem;
-  text-align: center;
-}
-#drop-zone strong {
-  font-size: 1.3rem;
-  font-weight: normal;
-}
-#drop-zone.dragging {
-  border-color: #00e;
-  background: #f3f3ff;
-}
-#files {
-  border: 0;
-  padding: 0;
-}
-#file-selection {
-  font-size: 0.9rem;
-  overflow-wrap: anywhere;
-}
-.muted,
-footer {
-  color: #555;
-  font-size: 0.85rem;
-}
-footer {
   padding: 1rem;
   text-align: center;
 }
-.job-head {
-  justify-content: space-between;
-  align-items: start;
+#drop-zone.dragging {
+  outline: 2px solid;
 }
-.job h2 {
-  margin: 0;
-  overflow-wrap: anywhere;
+footer {
+  margin-top: 1rem;
 }
-.badge {
-  border: 1px solid #aaa;
-  padding: 0.1rem 0.4rem;
-  font-size: 0.8rem;
-}
-.failed,
-.error {
-  color: #a00;
-}
-.completed {
-  color: #075b19;
-}
-.warning {
-  color: #854400;
-}
-.error {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.error,
+.warning,
+.failed {
+  color: darkred;
 }
 .job progress {
   width: 100%;
-  height: 0.75rem;
 }
 #notice:not(:empty) {
-  padding: 0.6rem 0;
-  margin-bottom: 0.75rem;
-  border-bottom: 1px solid #aaa;
+  margin: 1rem 0;
 }
-pre {
+pre,
+.error {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: 13px monospace;
 }
 dialog {
   width: min(900px, 95vw);
   max-height: 90vh;
-  border: 1px solid #888;
-  border-radius: 0;
 }
 .close {
   float: right;
@@ -225,40 +114,38 @@ dialog {
   max-width: none;
 }
 .toolbar {
-  gap: 0.7rem;
-  padding: 0.5rem 0;
+  margin: 0.5rem 0;
 }
 .toolbar label {
   flex-direction: row;
   align-items: center;
 }
+#page {
+  width: 5rem;
+}
 .panes,
 .preview-images {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1rem;
 }
 .pane {
   height: 72vh;
   overflow: auto;
-  background: #ddd;
-  border: 1px solid #aaa;
+  border: 1px solid;
 }
 .pane svg {
   display: block;
   background: white;
-  transform-origin: top left;
   margin: auto;
 }
 .pane-title {
   display: flex;
   justify-content: space-between;
-  padding: 0.4rem;
-  border: 1px solid #aaa;
+  padding: 0.25rem 0;
 }
 .preview-images img {
   max-width: 100%;
-  border: 1px solid #aaa;
 }
 .mobile-toggle {
   display: none;
@@ -266,32 +153,16 @@ dialog {
 .review-text {
   max-height: 16rem;
   overflow: auto;
-  padding: 1rem 0;
-}
-.sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
 }
 @media (max-width: 700px) {
-  header,
-  main {
-    padding: 0.8rem;
-  }
-  header {
-    gap: 0.7rem;
-  }
   nav {
     order: 1;
     width: 100%;
-    font-size: 0.9rem;
-    gap: 0.8rem;
   }
-  #drop-zone {
-    min-height: 200px;
-    padding: 1rem;
+  button,
+  select,
+  input:not([type="checkbox"]) {
+    min-height: 2.5rem;
   }
   .panes {
     display: block;
@@ -301,9 +172,6 @@ dialog {
   }
   .panes .review-side.selected {
     display: block;
-  }
-  .pane {
-    height: 68vh;
   }
   .mobile-toggle {
     display: flex;

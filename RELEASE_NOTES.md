@@ -1,5 +1,5 @@
-Searchable PDFs keep the source PDF filename. Text and coordinate sidecars use `.txt` and `.json`; archived originals add `.original` before their extension. Image inputs become PDFs. Existing reservations retain their names for restart recovery, and filename collisions still create unique versions.
+The dashboard uses browser-default text, links, headings and form controls. Removed the forced interface font, decorative badges, custom control colors and unnecessary styling. Retained square controls, responsive spacing, keyboard focus, mobile touch targets, drag-and-drop feedback and the side-by-side document review.
 
-Checks cache the checksum-verified OCR models and cancel superseded branch runs. Docker dependency layers depend only on runtime requirements, and version changes no longer invalidate the model download layer. All Linux, browser and offline container checks remain enabled. The first build with the new layer layout will populate its cache.
+The bundled PDF text-layer font remains part of searchable PDF generation; the dashboard does not load it. OCR, file handling and settings behavior are unchanged.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.2`. The attached Compose file and Unraid template use this version. The image digest and asset checksums identify the exact release.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.3`. The attached Compose file and Unraid template use this version. The image digest and asset checksums identify the exact release.

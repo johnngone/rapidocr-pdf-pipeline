@@ -341,13 +341,13 @@ function renderJobs(jobs) {
   let root = $("#jobs");
   root.replaceChildren();
   if (!jobs.length) {
-    root.append(el("p", "No documents in this view.", "muted"));
+    root.append(el("p", "No documents in this view."));
     return;
   }
   for (const j of jobs) {
     let card = el("article", undefined, "job"),
       head = el("div", undefined, "job-head");
-    head.append(el("h2", j.relative), el("span", j.state, "badge " + j.state));
+    head.append(el("h2", j.relative), el("span", j.state, j.state));
     card.append(head);
     let elapsed = j.elapsed || 0;
     if (
@@ -384,7 +384,6 @@ function renderJobs(jobs) {
           (j.runtime?.providers
             ? ` · ${[...new Set(j.runtime.providers.flat())].join(", ")}`
             : ""),
-        "muted",
       ),
     );
     if (j.fallback_reason)
