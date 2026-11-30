@@ -74,14 +74,21 @@ input[type="checkbox"] {
   flex: 1;
   min-width: 10rem;
   max-width: 26rem;
+  margin: 0;
+}
+.profile-actions {
+  align-items: end;
+  margin: 0.5rem 0;
+}
+#profile-picker {
+  color: black;
+  background-color: white;
 }
 nav [aria-current="page"] {
   font-weight: bold;
 }
-#upload-submit {
-  color: white;
-  background: #176b24;
-  border: 1px solid #12551d;
+#upload-submit:enabled {
+  color: #176b24;
 }
 #delete-profile.confirming {
   color: white;

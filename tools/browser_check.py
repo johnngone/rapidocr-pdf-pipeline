@@ -158,7 +158,7 @@ def main():
                 assert db.profiles()[saved_id]["name"] == mode + " renamed"
                 page.locator("#delete-profile").click()
                 assert (
-                    "Confirm delete (5s)"
+                    "Confirm delete (2s)"
                     == page.locator("#delete-profile").inner_text()
                 )
                 assert "confirming" in page.locator("#delete-profile").get_attribute(
@@ -166,7 +166,7 @@ def main():
                 )
                 page.wait_for_function(
                     "document.querySelector('#delete-profile').textContent === 'Delete'",
-                    timeout=7000,
+                    timeout=4000,
                 )
                 assert saved_id in db.profiles()
                 transfer = page.evaluate_handle(

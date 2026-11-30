@@ -328,7 +328,7 @@ function setupProfiles() {
     if (Date.now() >= deleteDeadline) {
       resetDelete();
       renameProfile(false);
-      deleteDeadline = Date.now() + 5000;
+      deleteDeadline = Date.now() + 2000;
       $("#delete-profile").classList.add("confirming");
       const countdown = () => {
         const seconds = Math.ceil((deleteDeadline - Date.now()) / 1000);
