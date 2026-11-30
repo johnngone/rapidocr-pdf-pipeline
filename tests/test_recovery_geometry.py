@@ -196,3 +196,40 @@ def test_output_deskew_moves_visible_geometry(tmp_path):
     assert np.linalg.norm(observed - expected) < 1.0
     out.close()
     doc.close()
+
+
+def test_inline_image_conversion_fails_clearly(tmp_path):
+    from folderocr.pdf import optimize_images
+
+    doc = fitz.open()
+    page = doc.new_page(width=100, height=100)
+    content = doc.get_new_xref()
+    doc.update_object(content, "<<>>")
+    doc.update_stream(
+        content,
+        b"q 80 0 0 80 10 10 cm BI /W 1 /H 1 /CS /RGB /BPC 8 ID \x00\x00\x00 EI Q",
+    )
+    page.set_contents(content)
+    source = tmp_path / "inline.pdf"
+    doc.save(source)
+    doc.close()
+    with pytest.raises(ValueError, match="inline PDF images"):
+        optimize_images(
+            source,
+            tmp_path / "out.pdf",
+            Profile(name="Custom", image_mode="custom", color="gray8"),
+        )
+
+
+def test_annotation_deskew_rejects_loss(tmp_path):
+    doc = fitz.open()
+    page = doc.new_page()
+    page.add_text_annot((50, 50), "A visible annotation")
+    with pytest.raises(ValueError, match="annotation/widget"):
+        output_page(
+            doc,
+            0,
+            {"deskew_angle": 2.0, "added_lines": []},
+            Profile(name="Deskew", deskew="output"),
+        )
+    doc.close()

@@ -326,7 +326,15 @@ class Service:
                     "gpu" if wanted == "gpu" or self.gpu["state"] == "ready" else "cpu"
                 )
             )
-            if actual == "gpu" and gpu_running >= job["resources"]["gpu_concurrency"]:
+            gpu_limits = [
+                job["resources"]["gpu_concurrency"],
+                *[
+                    self.db.get(key)["resources"]["gpu_concurrency"]
+                    for key in self.processes
+                    if self.db.get(key).get("actual_device") == "gpu"
+                ],
+            ]
+            if actual == "gpu" and gpu_running >= min(gpu_limits):
                 continue
             if wanted == "auto" and actual == "cpu" and not job.get("fallback_reason"):
                 job = self.db.update(job["id"], fallback_reason=self.gpu["message"])

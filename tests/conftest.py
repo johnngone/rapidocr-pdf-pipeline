@@ -11,7 +11,9 @@ from folderocr.db import Database
 
 def pytest_configure(config):
     if config.option.basetemp:
-        Path(config.option.basetemp).absolute().parent.mkdir(parents=True, exist_ok=True)
+        Path(config.option.basetemp).absolute().parent.mkdir(
+            parents=True, exist_ok=True
+        )
 
 
 @pytest.fixture

@@ -234,6 +234,10 @@ def output_page(source, index, record, profile: Profile):
             target.show_pdf_page(target.rect, original, 0, rotate=angle)
             original.close()
     elif angle:
+        if page.first_annot or page.first_widget:
+            raise ValueError(
+                "Output deskew cannot preserve annotation/widget appearances on this page. Use OCR working image only or explicit Rebuild pages"
+            )
         _, size = rotation_transform(page.rect.width, page.rect.height, angle)
         target = doc.new_page(width=size[0], height=size[1])
         target.show_pdf_page(target.rect, source, index, rotate=angle)
@@ -242,11 +246,23 @@ def output_page(source, index, record, profile: Profile):
             if link.get("kind") == fitz.LINK_URI:
                 matrix, _ = rotation_transform(page.rect.width, page.rect.height, angle)
                 rect = fitz.Rect(link["from"])
-                transformed = affine([[rect.x0, rect.y0], [rect.x1, rect.y1]], matrix)
+                transformed = np.asarray(
+                    affine(
+                        [
+                            [rect.x0, rect.y0],
+                            [rect.x1, rect.y0],
+                            [rect.x1, rect.y1],
+                            [rect.x0, rect.y1],
+                        ],
+                        matrix,
+                    )
+                )
                 target.insert_link(
                     {
                         "kind": fitz.LINK_URI,
-                        "from": fitz.Rect(*transformed[0], *transformed[1]).normalize(),
+                        "from": fitz.Rect(
+                            *transformed.min(axis=0), *transformed.max(axis=0)
+                        ),
                         "uri": link["uri"],
                     }
                 )
@@ -320,13 +336,17 @@ def _replace_image(pdf, obj, image, profile):
     else:
         if mode == "gray4":
             bpc = 4
-            levels = (
-                image.quantize(colors=16, dither=Image.Dither.FLOYDSTEINBERG).convert(
-                    "L"
+            levels = image
+            if profile.dither:
+                palette = Image.new("P", (1, 1))
+                palette.putpalette(
+                    [level for shade in range(16) for level in (shade * 17,) * 3]
                 )
-                if profile.dither
-                else image
-            )
+                levels = (
+                    image.convert("RGB")
+                    .quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
+                    .convert("L")
+                )
             raw = _packed4(
                 np.rint(np.asarray(levels, dtype=float) / 17).astype(np.uint8)
             )
@@ -370,10 +390,16 @@ def optimize_images(source: Path, destination: Path, profile: Profile):
         shutil.copyfile(source, destination)
         return
     scales = {}
-    if profile.image_mode == "custom" and profile.output_dpi:
+    if profile.image_mode == "custom":
         with fitz.open(source) as doc:
             for page in doc:
                 for info in page.get_image_info(xrefs=True):
+                    if info["xref"] == 0:
+                        raise ValueError(
+                            "Custom processing of inline PDF images is unsupported. Use Preserve images or explicit Rebuild pages"
+                        )
+                    if not profile.output_dpi:
+                        continue
                     a, b, c, d, _, _ = info["transform"]
                     scale = min(
                         1.0,
