@@ -272,11 +272,8 @@ function renderJobs(jobs) {
     head.append(el("h2", j.relative), el("span", j.state, "badge " + j.state));
     card.append(head);
     let elapsed = j.elapsed || 0;
-    if (
-      j.started &&
-      !["completed", "failed", "cancelled", "superseded"].includes(j.state)
-    )
-      elapsed = Math.max(elapsed, Date.now() / 1000 - j.started);
+    if (j.active_tick && ["staging", "processing", "verifying", "publishing", "archiving"].includes(j.state))
+      elapsed += Math.max(0, Date.now() / 1000 - j.active_tick);
     let rate =
       j.completed_pages && elapsed ? (j.completed_pages / elapsed) * 60 : 0;
     let eta =

@@ -120,8 +120,9 @@ class Database:
         with self.connection() as con:
             if states:
                 marks = ",".join("?" * len(states))
+                order = "DESC" if set(states).issubset(TERMINAL) else "ASC"
                 rows = con.execute(
-                    f"SELECT body FROM jobs WHERE state IN ({marks}) ORDER BY created ASC LIMIT ?",
+                    f"SELECT body FROM jobs WHERE state IN ({marks}) ORDER BY created {order} LIMIT ?",
                     (*states, limit),
                 )
             else:

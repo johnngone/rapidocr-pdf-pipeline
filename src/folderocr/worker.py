@@ -123,6 +123,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
 
     def update(**values):
         values["elapsed"] = previous_elapsed + time.perf_counter() - started
+        values["active_tick"] = time.time()
         return db.update(job_id, **values)
 
     _cancel(db, job_id)
