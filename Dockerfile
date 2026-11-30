@@ -7,9 +7,11 @@ COPY requirements/ requirements/
 RUN python -m venv /opt/cpu && /opt/cpu/bin/pip install -r requirements/cpu.txt
 RUN python -m venv /opt/gpu && /opt/gpu/bin/pip install -r requirements/gpu.txt
 COPY pyproject.toml LICENSE THIRD_PARTY_NOTICES.md ./
-COPY src/ src/
+COPY src/folderocr/models/manifest.json src/folderocr/models/manifest.json
 COPY tools/prepare_models.py tools/prepare_models.py
-RUN /opt/cpu/bin/pip install --no-deps . && /opt/cpu/bin/python tools/prepare_models.py --destination /opt/models
+RUN /opt/cpu/bin/python tools/prepare_models.py --destination /opt/models
+COPY src/ src/
+RUN /opt/cpu/bin/pip install --no-deps .
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
 RUN chmod 755 /usr/local/bin/entrypoint && groupadd -g 1000 app && useradd -u 1000 -g app -M -d /data app
 ARG VERSION=0.1.0
