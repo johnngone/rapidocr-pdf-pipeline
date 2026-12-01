@@ -1,13 +1,16 @@
-<section id="naming" aria-label="Files and naming">
-  <h2>Files and naming</h2>
+<fieldset id="naming">
+  <legend>File Management</legend>
+  <label id="file-override-label" hidden><input id="file-override" type="checkbox">Override global settings</label>
+  <div id="file-custom">
   <div id="file-rules"></div>
   <details>
     <summary>Template help</summary>
+    <label>Sample input path <input id="naming-sample" value="section/document.pdf" aria-describedby="naming-preview"></label>
+    <pre id="naming-preview" role="status" aria-live="polite"></pre>
     <p>Choose Output or Originals and an optional subfolder. Both types can use the same destination with different names. Extensions are added automatically; text and JSON stay beside the OCR PDF.</p>
     <p>Tokens: <code>{name}</code> (input name without extension), <code>{profile}</code>, <code>{date}</code>, <code>{time}</code>, <code>{datetime}</code>, <code>{job_id}</code>. Use <code>{relative_dir}</code> only in Subfolder to preserve input folders; leave Subfolder empty to flatten them.</p>
     <p>Dates use queue time in the container timezone. Example: <code>original_{datetime:%Y%m%d_%H%M%S}_{name}</code>. Formats: %Y year, %y short year, %m month, %d day, %H hour, %M minute, %S second, %f microsecond, %z UTC offset, %% percent. Use {{ '{{' }} and {{ '}}' }} for literal braces. No commands or expressions.</p>
     <p>Names and rules are frozen when queued. Existing files receive a unique suffix; previews show names before that suffix. Originals are verified before removing the input. Reprocessing keeps the existing archive. Characters that cannot be used in portable names are replaced with underscores in input-name and profile tokens.</p>
   </details>
-  <label>Sample input path <input id="naming-sample" value="section/document.pdf" aria-describedby="naming-preview"></label>
-  <pre id="naming-preview" role="status" aria-live="polite"></pre>
-</section>
+  </div>
+</fieldset>

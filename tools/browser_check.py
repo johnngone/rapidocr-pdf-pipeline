@@ -78,6 +78,8 @@ def main():
                 page.goto(base + "/settings")
                 page.wait_for_selector("[name=cpu_threads]")
                 page.locator("[name=cpu_threads]").fill("3")
+                assert page.locator("#file-override-label").is_hidden()
+                assert page.locator("#file-custom").is_visible()
                 original_rule = page.locator('#file-rules [data-rule="originals"]')
                 original_rule.locator('[data-file-field="destination"]').select_option(
                     "output"
@@ -107,7 +109,7 @@ def main():
                 assert page.locator("[name=cpu_threads], #settings-form").count() == 0
                 page.locator("#profile-picker").select_option("small-standard")
                 original_rule = page.locator('#file-rules [data-rule="originals"]')
-                original_rule.locator("[data-inherit]").check()
+                page.locator("#file-override").uncheck()
                 assert original_rule.locator(
                     '[data-file-field="filename"]'
                 ).is_disabled()
@@ -115,7 +117,18 @@ def main():
                     original_rule.locator('[data-file-field="filename"]').input_value()
                     == "source_{date}_{name}"
                 )
-                original_rule.locator("[data-inherit]").uncheck()
+                assert page.locator("#file-custom").is_hidden()
+                assert (
+                    page.locator("#naming legend").first.inner_text()
+                    == "File Management"
+                )
+                page.locator("#file-override").check()
+                assert page.locator("#file-custom").is_visible()
+                assert original_rule.locator(
+                    '[data-file-field="filename"]'
+                ).is_enabled()
+                page.locator("#naming summary").click()
+                assert page.locator("#naming-sample").is_visible()
                 original_rule.locator('[data-file-field="filename"]').fill(
                     "private_{name}"
                 )
@@ -130,7 +143,7 @@ def main():
                 page.wait_for_function(
                     "!document.querySelector('#naming-preview').classList.contains('error')"
                 )
-                original_rule.locator("[data-inherit]").check()
+                page.locator("#file-override").uncheck()
                 original = db.profiles()["small-standard"]["ocr_dpi"]
                 assert page.locator("#save-profile").inner_text() == "Save Current"
                 assert page.locator("#save-new").inner_text() == "Save New"

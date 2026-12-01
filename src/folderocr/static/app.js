@@ -501,6 +501,10 @@ function setupSettings() {
 }
 function renderFileRules(value, override) {
   const target = $("#file-rules");
+  const toggle = $("#file-override");
+  toggle.checked = override && Object.values(value).some(Boolean);
+  $("#file-override-label").hidden = !override;
+  $("#file-custom").hidden = override && !toggle.checked;
   target.replaceChildren();
   for (const [key, title] of [
     ["ocr", "OCR outputs"],
@@ -510,25 +514,7 @@ function renderFileRules(value, override) {
       fields = el("div", undefined, "fields");
     group.dataset.rule = key;
     group.append(el("legend", title));
-    let inherited = override && !value[key];
-    if (override) {
-      const label = el("label", "Use global settings"),
-        check = el("input");
-      check.type = "checkbox";
-      check.checked = inherited;
-      check.dataset.inherit = key;
-      label.prepend(check);
-      group.append(label);
-      check.onchange = () => {
-        if (check.checked) {
-          const defaults = state.settings.files[key];
-          for (const input of fields.querySelectorAll("[data-file-field]"))
-            input.value = defaults[input.dataset.fileField];
-        }
-        for (const input of fields.querySelectorAll("[data-file-field]"))
-          input.disabled = check.checked;
-      };
-    }
+    group.dataset.inherited = String(override && !value[key]);
     const effective = value[key] || state.settings.files[key];
     for (const [field, title, tip] of [
       [
@@ -557,7 +543,7 @@ function renderFileRules(value, override) {
         );
       else input.value = effective[field];
       input.dataset.fileField = field;
-      input.disabled = inherited;
+      input.disabled = override && !toggle.checked;
       label.title = input.title = tip;
       label.append(input);
       fields.append(label);
@@ -565,9 +551,23 @@ function renderFileRules(value, override) {
     group.append(fields);
     target.append(group);
   }
-  target.oninput = target.onchange = () => {
+  target.oninput = target.onchange = (event) => {
+    event.target.closest("[data-rule]").dataset.inherited = "false";
     if (override) profileChanged();
     else queueNamingPreview();
+  };
+  toggle.onchange = () => {
+    $("#file-custom").hidden = !toggle.checked;
+    for (const group of target.children) {
+      group.dataset.inherited = String(!toggle.checked);
+      for (const input of group.querySelectorAll("[data-file-field]")) {
+        if (!toggle.checked)
+          input.value =
+            state.settings.files[group.dataset.rule][input.dataset.fileField];
+        input.disabled = !toggle.checked;
+      }
+    }
+    profileChanged();
   };
   $("#naming-sample").oninput = queueNamingPreview;
 }
@@ -575,7 +575,8 @@ function readFileRules(override) {
   const result = {};
   for (const group of $("#file-rules").children) {
     result[group.dataset.rule] =
-      override && group.querySelector("[data-inherit]").checked
+      override &&
+      (!$("#file-override").checked || group.dataset.inherited === "true")
         ? null
         : Object.fromEntries(
             Array.from(group.querySelectorAll("[data-file-field]"), (input) => [
@@ -754,7 +755,7 @@ async function refresh() {
         $("#file-rules").children.length
       ) {
         for (const group of $("#file-rules").children) {
-          if (!group.querySelector("[data-inherit]").checked) continue;
+          if (group.dataset.inherited !== "true") continue;
           for (const input of group.querySelectorAll("[data-file-field]"))
             input.value =
               state.settings.files[group.dataset.rule][input.dataset.fileField];

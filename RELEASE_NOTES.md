@@ -1,5 +1,5 @@
-Updated the standpipe logo with revised proportions and regenerated all SVG, PNG and ICO assets, including browser favicons, app icons and the Apple touch icon.
+File Management now groups naming and destination controls in a single box. On Home, check Override global settings to customize OCR outputs and originals; otherwise both inherit global rules. Existing partial overrides remain compatible.
 
-The asset generator preserves the source framing and centers square icons without stretching or cropping. Header, favicon and web manifest references use content versions so browsers load updated artwork. The Unraid template references this release's icon.
+Template help now contains the sample path and naming preview at its top. Global rules remain directly editable in Settings. Desktop and mobile browser acceptance checks passed.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.3.1` after publishing completes. The attached Compose file and Unraid template use this version.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.4.0` after publishing completes. The attached Compose file and Unraid template use this version.
