@@ -75,9 +75,10 @@ class Profile(StrictModel):
         "palette256",
         "bilevel",
     ] = "preserve"
-    codec: Literal["auto", "flate", "jpeg", "g4"] = "auto"
+    codec: Literal["auto", "flate", "jpeg", "jpeg2000", "g4"] = "auto"
     output_dpi: int | None = Field(default=None, ge=72, le=1200)
     jpeg_quality: int = Field(default=90, ge=1, le=100)
+    jpeg2000_ratio: float = Field(default=30, ge=1, le=200)
     jpeg_subsampling: Literal["444", "422", "420"] = "444"
     flate_level: int = Field(default=6, ge=1, le=9)
     dither: bool = False
@@ -92,12 +93,6 @@ class Profile(StrictModel):
         ):
             raise ValueError(
                 "Choose Custom image processing to change color, resolution, or codec"
-            )
-        if self.codec == "jpeg" and (
-            self.color.startswith("palette") or self.color in {"gray4", "bilevel"}
-        ):
-            raise ValueError(
-                "JPEG supports RGB or 8-bit grayscale; choose Auto/Flate for reduced-depth images"
             )
         if self.codec == "g4" and self.color != "bilevel":
             raise ValueError("Group 4 requires 1-bit black-and-white")

@@ -160,6 +160,10 @@ def test_checkpoint_resume_and_cancel(paths, db):
     "color,codec,bits,filter_",
     [
         ("gray8", "jpeg", 8, "/DCTDecode"),
+        ("palette64", "jpeg", 8, "/DCTDecode"),
+        ("gray4", "jpeg", 8, "/DCTDecode"),
+        ("rgb", "jpeg2000", 8, "/JPXDecode"),
+        ("palette64", "jpeg2000", 8, "/JPXDecode"),
         ("gray4", "flate", 4, "/FlateDecode"),
         ("palette16", "flate", 4, "/FlateDecode"),
         ("palette32", "flate", 8, "/FlateDecode"),
@@ -183,10 +187,12 @@ def test_image_conversion(tmp_path, color, codec, bits, filter_):
         obj = next(iter(d.pages[0].images.values()))
         assert obj.BitsPerComponent == bits and str(obj.Filter) == filter_
         assert obj.Width <= 417 and obj.Height <= 556
-        if color.startswith("palette"):
+        if color.startswith("palette") and codec == "flate":
             assert int(obj.ColorSpace[2]) + 1 == int(color.removeprefix("palette"))
     with fitz.open(dest) as d:
         assert d[0].get_pixmap().width == 300
+    with pdfium.PdfDocument(str(dest)) as d:
+        assert d[0].render().to_pil().width == 300
 
 
 def test_lossless_pixels(tmp_path):
@@ -485,3 +491,42 @@ def test_preflight_destination_failure_before_ocr(paths, db, monkeypatch):
     assert FakeEngine.calls == calls
     assert Path(job["source"]).exists()
     assert not list(paths.output.rglob(".ocr-preflight-*"))
+
+
+def test_rebuild_with_jpeg2000(paths, db):
+    profile = Profile(
+        name="Compressed",
+        image_mode="custom",
+        existing_text="rebuild",
+        color="palette64",
+        codec="jpeg2000",
+        jpeg2000_ratio=80,
+        output_dpi=300,
+    )
+    db.save_profile("compressed", profile)
+    job = enqueue(paths, db, image=True, profile="compressed")
+    process_job(job["id"], paths, engine_factory=FakeEngine)
+    completed = db.get(job["id"])
+    assert completed["state"] == "completed"
+    with pikepdf.open(completed["outputs"]["pdf"]) as pdf:
+        assert any(
+            str(obj.get("/Filter")) == "/JPXDecode"
+            for obj in pdf.objects
+            if isinstance(obj, pikepdf.Stream)
+        )
+    with pdfium.PdfDocument(completed["outputs"]["pdf"]) as pdf:
+        pdf[0].render().to_pil()
+
+
+def test_unavailable_jpeg2000_fails_before_ocr(paths, db, monkeypatch):
+    from PIL import features
+
+    profile = Profile(name="Compressed", image_mode="custom", codec="jpeg2000")
+    db.save_profile("compressed", profile)
+    job = enqueue(paths, db, image=True, profile="compressed")
+    calls = FakeEngine.calls
+    monkeypatch.setattr(features, "check", lambda feature: False)
+    with pytest.raises(ValueError, match="JPEG2000 encoding is unavailable"):
+        process_job(job["id"], paths, engine_factory=FakeEngine)
+    assert FakeEngine.calls == calls
+    assert Path(job["source"]).exists()

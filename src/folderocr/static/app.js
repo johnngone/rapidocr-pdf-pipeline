@@ -84,7 +84,13 @@ const choices = {
       bilevel: "Black and white - 2 shades (1-bit)",
     },
   },
-  codec: { auto: "Auto", flate: "Flate", jpeg: "JPEG", g4: "CCITT Group 4" },
+  codec: {
+    auto: "Auto",
+    flate: "Flate (lossless)",
+    jpeg: "JPEG",
+    jpeg2000: "JPEG 2000 (lossy)",
+    g4: "CCITT Group 4",
+  },
   jpeg_subsampling: ["444", "422", "420"],
   deskew: {
     off: "Off",
@@ -104,6 +110,7 @@ const labels = {
   output_dpi: "Maximum output DPI",
   jpeg_subsampling: "JPEG color subsampling",
   jpeg_quality: "JPEG quality",
+  jpeg2000_ratio: "JPEG 2000 compression ratio",
   deskew_angle: "Deskew angle (°)",
   cpu_threads: "CPU threads per worker",
   concurrency: "Concurrent documents",
@@ -139,17 +146,19 @@ const help = {
   image_mode:
     "Preserve retains original image streams. Lossless optimizes without changing decoded pixels. Custom enables color conversion, downsampling and codec controls; these can change the image.",
   color:
-    "Output image color and bit depth. RGB supports up to 16,777,216 colors; palettes limit the image to the selected number of colors. Grayscale offers 256 or 16 shades; black and white offers 2. Fewer colors or shades usually = smaller files, but less detail. Color reduction changes pixels even with a lossless codec.",
+    "Output image color and bit depth. RGB supports up to 16,777,216 colors; palettes limit the image to the selected number of colors. Grayscale offers 256 or 16 shades; black and white offers 2. Fewer colors do not guarantee smaller files. For scanned paper, JPEG can be smaller than palette + Flate. With JPEG/JPEG 2000, reduced colors are expanded to RGB or grayscale before encoding, and lossy encoding can introduce additional colors. Color reduction changes pixels even with a lossless codec.",
   codec:
-    "Image encoding. JPEG is lossy; Flate is lossless; Group 4 is lossless for 1-bit black-and-white. Auto selects Group 4 for black-and-white and Flate otherwise. File size depends on the image.",
+    "Image encoding. JPEG and JPEG 2000 are lossy; Flate is lossless; Group 4 is lossless for 1-bit black-and-white. Auto selects Group 4 for black-and-white and Flate otherwise. File size depends on the image.",
   output_dpi:
     "Maximum output image resolution. Lower = fewer pixels and usually smaller files, with less detail. Images are not upsampled. Blank = keep resolution. OCR runs before lossy output compression.",
   jpeg_quality:
-    "JPEG quality from 1 to 100. Lower = more compression and smaller files, but more visible artifacts. Higher = better quality and usually larger files. Only affects JPEG output.",
+    "JPEG quality from 1 to 100. Lower = more compression and smaller files, but more visible artifacts. Higher = better quality and usually larger files. Only affects JPEG output. Try 60 for a starting point or 30 for stronger compression; inspect fine text in preview.",
+  jpeg2000_ratio:
+    "User-defined ratio from 1 to 200, including decimals. Higher = stronger compression, smaller images and less detail. 120 is a less aggressive reference; 200 gave the smallest tested color scans. The ratio is relative to uncompressed pixels, not the original PDF size. This is always lossy, even at 1. JPEG quality and subsampling do not apply. Preview faint text and thin lines before saving.",
   jpeg_subsampling:
     "JPEG color detail: 444 keeps full detail; 422 reduces it; 420 reduces it further. More reduction usually = smaller files, but colored text and lines may blur. No benefit for grayscale.",
   flate_level:
-    "Lossless compression effort from 1 to 9. Higher = more compression effort and often smaller files, but slower encoding. Decoded pixels stay the same. Only affects Flate output.",
+    "Lossless compression effort from 1 to 9. Higher = more compression effort and often smaller files, but slower encoding. Decoded pixels stay the same. Only affects Flate output. Flate can produce larger files than JPEG on noisy paper scans; reducing colors does not guarantee a smaller result.",
   dither:
     "Use a dot pattern to approximate missing shades during color reduction. Can improve gradients but add noise to drawings and increase file size. For black-and-white, dithering replaces the threshold setting.",
   threshold:
@@ -193,6 +202,14 @@ function formFields(target, obj) {
       if (key === "deskew_angle") input.placeholder = "Automatic";
       if (key === "output_dpi") input.placeholder = "Unchanged";
     }
+    const range = {
+      jpeg_quality: [1, 100, 1],
+      jpeg2000_ratio: [1, 200, "any"],
+      flate_level: [1, 9, 1],
+      output_dpi: [72, 1200, 1],
+      threshold: [0, 255, 1],
+    }[key];
+    if (range) [input.min, input.max, input.step] = range;
     input.name = key;
     if (help[key]) label.title = input.title = help[key];
     input.dataset.kind = ["image_dpi", "output_dpi", "deskew_angle"].includes(
@@ -236,6 +253,7 @@ function compatibility() {
     "codec",
     "output_dpi",
     "jpeg_quality",
+    "jpeg2000_ratio",
     "jpeg_subsampling",
     "flate_level",
     "dither",
@@ -245,12 +263,24 @@ function compatibility() {
   let codec = f.querySelector("[name=codec]"),
     color = f.querySelector("[name=color]").value;
   for (const o of codec.options)
-    o.disabled =
-      (o.value === "jpeg" &&
-        (color.startsWith("palette") ||
-          ["gray4", "bilevel"].includes(color))) ||
-      (o.value === "g4" && color !== "bilevel");
+    o.disabled = o.value === "g4" && color !== "bilevel";
   if (codec.selectedOptions[0].disabled) codec.value = "auto";
+  const actual =
+    codec.value === "auto"
+      ? color === "bilevel"
+        ? "g4"
+        : "flate"
+      : codec.value;
+  for (const [key, enabled] of Object.entries({
+    jpeg_quality: actual === "jpeg",
+    jpeg_subsampling:
+      actual === "jpeg" && !color.startsWith("gray") && color !== "bilevel",
+    jpeg2000_ratio: actual === "jpeg2000",
+    flate_level: actual === "flate",
+    dither: color.startsWith("palette") || ["gray4", "bilevel"].includes(color),
+    threshold: color === "bilevel" && !f.querySelector("[name=dither]").checked,
+  }))
+    f.querySelector(`[name=${key}]`).disabled = mode !== "custom" || !enabled;
   f.querySelector("[name=deskew_angle]").disabled =
     f.querySelector("[name=deskew]").value === "off";
 }
@@ -277,6 +307,7 @@ function loadProfile() {
       "codec",
       "output_dpi",
       "jpeg_quality",
+      "jpeg2000_ratio",
       "jpeg_subsampling",
       "flate_level",
       "dither",

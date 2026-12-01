@@ -301,6 +301,21 @@ def _replace_image(pdf, obj, image, profile):
         )
     if image.mode not in {"RGB", "L", "P", "1"}:
         image = image.convert("RGB")
+    if mode == "gray4":
+        levels = image
+        if profile.dither:
+            palette = Image.new("P", (1, 1))
+            palette.putpalette(
+                [level for shade in range(16) for level in (shade * 17,) * 3]
+            )
+            levels = (
+                image.convert("RGB")
+                .quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
+                .convert("L")
+            )
+        image = Image.fromarray(
+            (np.rint(np.asarray(levels, dtype=float) / 17) * 17).astype(np.uint8)
+        )
     codec = profile.codec
     if codec == "auto":
         codec = "g4" if image.mode == "1" else "flate"
@@ -308,7 +323,7 @@ def _replace_image(pdf, obj, image, profile):
     cs = Name.DeviceRGB if image.mode == "RGB" else Name.DeviceGray
     if codec == "jpeg":
         if image.mode not in {"RGB", "L"}:
-            raise ValueError("JPEG requires an RGB or 8-bit grayscale image")
+            image = image.convert("RGB" if image.mode == "P" else "L")
         buf = io.BytesIO()
         image.save(
             buf,
@@ -318,6 +333,23 @@ def _replace_image(pdf, obj, image, profile):
             optimize=True,
         )
         raw, filter_name, parms = buf.getvalue(), Name.DCTDecode, None
+    elif codec == "jpeg2000":
+        from PIL import features
+
+        if not features.check("jpg_2000"):
+            raise ValueError("JPEG2000 encoding is unavailable in this runtime")
+        if image.mode not in {"RGB", "L"}:
+            image = image.convert("RGB" if image.mode == "P" else "L")
+        buf = io.BytesIO()
+        image.save(
+            buf,
+            format="JPEG2000",
+            quality_mode="rates",
+            quality_layers=[profile.jpeg2000_ratio],
+            irreversible=True,
+            mct=1 if image.mode == "RGB" else 0,
+        )
+        raw, filter_name, parms = buf.getvalue(), Name.JPXDecode, None
     elif codec == "g4":
         if image.mode != "1":
             raise ValueError("Group 4 requires bilevel images")
@@ -336,19 +368,8 @@ def _replace_image(pdf, obj, image, profile):
     else:
         if mode == "gray4":
             bpc = 4
-            levels = image
-            if profile.dither:
-                palette = Image.new("P", (1, 1))
-                palette.putpalette(
-                    [level for shade in range(16) for level in (shade * 17,) * 3]
-                )
-                levels = (
-                    image.convert("RGB")
-                    .quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
-                    .convert("L")
-                )
             raw = _packed4(
-                np.rint(np.asarray(levels, dtype=float) / 17).astype(np.uint8)
+                np.rint(np.asarray(image, dtype=float) / 17).astype(np.uint8)
             )
         elif image.mode == "P":
             colors = (
@@ -373,6 +394,8 @@ def _replace_image(pdf, obj, image, profile):
             Name.FlateDecode,
             None,
         )
+    if codec in {"jpeg", "jpeg2000"}:
+        cs = Name.DeviceRGB if image.mode == "RGB" else Name.DeviceGray
     for key in ("/Decode", "/DecodeParms", "/SMask", "/Mask"):
         if key in obj:
             del obj[key]
@@ -473,6 +496,7 @@ def optimize_images(source: Path, destination: Path, profile: Profile):
             compress_streams=True,
             recompress_flate=True,
             object_stream_mode=pikepdf.ObjectStreamMode.generate,
+            min_version="1.5" if profile.codec == "jpeg2000" else "1.4",
         )
 
 

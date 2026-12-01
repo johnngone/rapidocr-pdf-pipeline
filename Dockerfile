@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libgli
 WORKDIR /app
 COPY requirements/cpu.txt requirements/cpu.txt
 RUN python -m venv /opt/cpu && /opt/cpu/bin/pip install -r requirements/cpu.txt
+RUN /opt/cpu/bin/python -c "from PIL import features; assert features.check('jpg_2000'), 'JPEG2000 support required'"
 COPY requirements/gpu.txt requirements/gpu.txt
 RUN python -m venv /opt/gpu && /opt/gpu/bin/pip install -r requirements/gpu.txt
 COPY src/folderocr/models/manifest.json src/folderocr/models/manifest.json
@@ -15,7 +16,7 @@ COPY src/ src/
 RUN /opt/cpu/bin/pip install --no-deps .
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
 RUN chmod 755 /usr/local/bin/entrypoint && groupadd -g 1000 app && useradd -u 1000 -g app -M -d /data app
-ARG VERSION=0.4.4
+ARG VERSION=0.4.5
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="RapidOCR PDF Pipeline" \
       org.opencontainers.image.source="https://github.com/johnngone/rapidocr-pdf-pipeline" \

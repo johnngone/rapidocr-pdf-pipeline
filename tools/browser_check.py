@@ -216,6 +216,14 @@ def main():
                 )
                 page.locator("#profile-picker").select_option("compact-grayscale")
                 assert page.locator("[name=codec]").input_value() == "jpeg"
+                page.locator("[name=color]").select_option("palette64")
+                page.locator("[name=codec]").select_option("jpeg")
+                assert page.locator("[name=jpeg_quality]").is_enabled()
+                assert page.locator("[name=jpeg2000_ratio]").is_disabled()
+                page.locator("[name=codec]").select_option("jpeg2000")
+                assert page.locator("[name=jpeg_quality]").is_disabled()
+                assert page.locator("[name=jpeg2000_ratio]").is_enabled()
+                page.locator("[name=jpeg2000_ratio]").fill("200")
                 page.locator("[name=output_dpi]").fill("")
                 assert db.settings().resources.cpu_threads == 3
                 page.locator("#save-new").click()
@@ -228,6 +236,7 @@ def main():
                 )
                 saved_id = page.locator("#profile-picker").input_value()
                 assert db.profiles()[saved_id]["output_dpi"] is None
+                assert db.profiles()[saved_id]["jpeg2000_ratio"] == 200
                 page.wait_for_function(
                     "() => document.querySelector('#new-profile-name').hidden"
                 )
