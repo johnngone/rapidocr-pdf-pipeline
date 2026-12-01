@@ -4,15 +4,50 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class FileRule(StrictModel):
+    destination: Literal["output", "originals"] = "output"
+    subfolder: str = "{relative_dir}"
+    filename: str = "{name}"
+
+    @field_validator("subfolder", "filename")
+    @classmethod
+    def valid_template(cls, value, info):
+        from .naming import validate_template
+
+        return validate_template(value, folder=info.field_name == "subfolder")
+
+
+class FileRules(StrictModel):
+    ocr: FileRule = Field(default_factory=FileRule)
+    originals: FileRule = Field(
+        default_factory=lambda: FileRule(
+            destination="originals", filename="{name}.original"
+        )
+    )
+
+
+class FileOverrides(StrictModel):
+    ocr: FileRule | None = None
+    originals: FileRule | None = None
+
+
+class NamingPreview(StrictModel):
+    rules: FileRules
+    overrides: FileOverrides = Field(default_factory=FileOverrides)
+    relative: str = Field(default="section/document.pdf", min_length=1, max_length=1024)
+    profile_name: str = Field(default="Profile", min_length=1, max_length=100)
+
+
 class Profile(StrictModel):
     name: str = Field(min_length=1, max_length=100)
+    files: FileOverrides = Field(default_factory=FileOverrides)
     model: Literal["small", "medium"] = "small"
     ocr_dpi: int = Field(default=300, ge=100, le=1200)
     image_dpi: int | None = Field(default=None, ge=72, le=1200)
@@ -75,6 +110,7 @@ class Resources(StrictModel):
 
 
 class Settings(StrictModel):
+    files: FileRules = Field(default_factory=FileRules)
     default_profile: str = "small-standard"
     stable_seconds: float = Field(default=5, ge=1, le=300)
     reconcile_seconds: float = Field(default=15, ge=1, le=3600)

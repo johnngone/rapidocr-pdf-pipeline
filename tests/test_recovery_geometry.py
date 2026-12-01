@@ -192,7 +192,9 @@ def test_nested_names_and_archive_collisions(paths, db, extension):
     assert Path(reserved["outputs"]["pdf"]) == paths.output / "section" / (
         stem + pdf_extension
     )
-    assert Path(reserved["archive"]) == old.with_name(stem + ".original" + extension)
+    assert Path(reserved["archive"]) == old.with_name(
+        "document.original__" + job["id"][:8] + extension
+    )
     assert old.read_bytes() == b"existing original"
     assert db.reserve(job["id"], paths.output, paths.originals) == reserved
 

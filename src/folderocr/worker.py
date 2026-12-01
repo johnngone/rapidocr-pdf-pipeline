@@ -11,6 +11,7 @@ from pathlib import Path
 from .config import Paths, Profile, Resources
 from .db import Database
 from .files import atomic_json, fingerprint, publish, sha256, sync_dir, verified_copy
+from .naming import validate_job_paths
 
 
 class Cancelled(Exception):
@@ -33,6 +34,7 @@ def _log(paths, job_id, message):
 
 def archive_job(db, paths, job_id, work):
     job = db.get(job_id)
+    validate_job_paths(job, paths)
     db.update(job_id, state="archiving", stage="Archiving original", error=None)
     snapshot = work / ("source" + Path(job["source"]).suffix.lower())
     archive = Path(job["archive"])
@@ -90,6 +92,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     job = db.get(job_id)
     if not job:
         raise ValueError("Unknown job")
+    validate_job_paths(job, paths)
     profile, resources = (
         Profile.model_validate(job["profile"]),
         Resources.model_validate(job["resources"]),
@@ -135,6 +138,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     if manifest_path.exists():
         publication = json.loads(manifest_path.read_text())
         for kind, target in job["outputs"].items():
+            validate_job_paths(job, paths)
             destination, temporary = Path(target), Path(publication["parts"][kind])
             if destination.exists():
                 if sha256(destination) != publication["hashes"][kind]:
@@ -161,7 +165,17 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         if fingerprint(source) != job["fingerprint"]:
             raise InputChanged("Input changed before staging completed")
         required = max(job["minimum_free_mb"] * 1024 * 1024, source.stat().st_size * 4)
-        for directory in (paths.data, paths.output, paths.originals):
+        roots = {"output": paths.output, "originals": paths.originals}
+        write_roots = {paths.data}
+        if job.get("file_rules"):
+            write_roots.update(
+                roots[rule["destination"]]
+                for kind, rule in job["file_rules"].items()
+                if kind != "originals" or not job["reprocess"]
+            )
+        else:
+            write_roots.update(roots.values())
+        for directory in write_roots:
             if shutil.disk_usage(directory).free < required:
                 raise OSError(
                     f"Insufficient free space in {directory}; need at least {required // 1048576} MiB"
@@ -368,6 +382,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         }
         parts, hashes = {}, {}
         for kind, destination in job["outputs"].items():
+            validate_job_paths(job, paths)
             target = Path(destination)
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.with_name("." + target.name + ".partial-" + job_id)
@@ -398,6 +413,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             warnings=report["warnings"],
         )
         for kind, destination in job["outputs"].items():
+            validate_job_paths(job, paths)
             publish(Path(parts[kind]), Path(destination))
         job = update(
             ready_outputs=True,

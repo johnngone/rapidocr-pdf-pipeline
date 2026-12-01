@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.10
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.3.0
 ```
 
 | Mount | Purpose |
@@ -54,6 +54,83 @@ Deskew can affect only the OCR working image or the output page too. Automatic e
 
 Review shows source and positioned text with page navigation, zoom, rotation, boxes and overlay. Mobile has a source/text toggle. A selected-page before/after preview applies a saved profile without queuing the document or moving its original. Compression preview sizes apply only to that page.
 
+## Files and naming
+
+In **Settings > Files and naming**, configure separate rules for **OCR outputs**
+and **Originals**. Each rule has a Destination dropdown (**Output** or
+**Originals**), a Subfolder template and a Filename template. The destination
+names refer to the Docker mounts, not arbitrary host paths. Both rules can use
+the same mount; keep their filenames distinct.
+
+On **Home**, each profile has the same two rule groups with **Use global
+settings** checked by default. Uncheck a group to override its whole rule;
+the other group continues to inherit globally. Save Current updates the profile,
+and Save New creates another. Unsaved edits apply to dashboard uploads;
+folder drops use the saved selected profile. Queue/resource settings stay global.
+
+Defaults retain the existing behavior:
+
+| Rule | Destination | Subfolder | Filename, without extension |
+| --- | --- | --- | --- |
+| OCR outputs | Output | `{relative_dir}` | `{name}` |
+| Originals | Originals | `{relative_dir}` | `{name}.original` |
+
+For `section/manual.pdf`, these produce `/output/section/manual.pdf`, matching
+`.txt` and `.json` sidecars, and `/originals/section/manual.original.pdf`.
+Extensions are added automatically: PDF inputs retain their PDF extension case,
+image inputs become `.pdf`, and archived originals keep their input extension.
+Sidecars always share the OCR PDF's destination and base name.
+
+To put originals beside the OCR outputs, choose **Output** for Originals and set
+its Filename to `original_{date}_{name}`. For a job queued on 2026-11-30 this
+produces `/output/section/original_2026-11-30_manual.pdf`. To organize by month,
+use Subfolder `{date:%Y}/{date:%m}/{relative_dir}`. Leave Subfolder blank to
+flatten input subdirectories. Prefixes and suffixes are just literal text:
+`OCR_{name}`, `{name}_searchable`, or `{name}.original`.
+
+| Token | Meaning / default format |
+| --- | --- |
+| `{name}` | Logical input filename without its final extension |
+| `{profile}` | Selected profile name |
+| `{date}` | Queue date: `YYYY-MM-DD` |
+| `{time}` | Queue time: `HH-MM-SS` |
+| `{datetime}` | Queue timestamp: `YYYY-MM-DD_HH-MM-SS` |
+| `{job_id}` | Full unique job identifier |
+| `{relative_dir}` | Input subdirectories; Subfolder templates only |
+
+Date/time tokens accept a format, for example
+`original_{datetime:%Y%m%d_%H%M%S}_{name}`. Supported directives are `%Y` (year),
+`%y` (short year), `%m` (month), `%d` (day), `%H` (hour), `%M` (minute), `%S`
+(second), `%f` (microsecond), `%z` (UTC offset), and `%%` (percent).
+Use `{{` and `}}` for literal braces. Formatting follows the container's `TZ`
+at enqueue; set it before queuing documents. Templates do not execute commands
+or expressions. There is no need to add `.pdf`, `.txt` or `.json` to a template.
+
+Each section includes **Template help**, hover explanations and a **Sample input
+path** preview. The preview uses draft rules and the current time; its job ID is
+a placeholder. It writes no files and runs no OCR. It shows paths before any
+collision suffix. Invalid tokens, unsafe paths and an original/PDF targeting
+the same file are reported there. Input-name and profile tokens replace
+filesystem-invalid characters with underscores. Literal template text must
+already be a valid portable name; use hyphens instead of colons in times.
+
+Jobs snapshot effective rules, profile name and timestamp at enqueue. Settings
+changes, midnight, retries and restarts do not change that job's destinations.
+Paths are reserved together before OCR; collisions add `__<short-job-id>` before
+the extension, with a full-ID fallback. Files are never overwritten. Archive
+verification must succeed before removing the unchanged input. Reprocessing
+uses the stored archive and creates new outputs without moving that archive.
+Existing reserved jobs retain their paths; older unreserved jobs use the old
+defaults. Older configuration backups load with default rules and inherited
+profile settings. These rules do not rename previously completed files.
+
+The settings/profile APIs and JSON configuration export include a `files`
+object with `ocr` and `originals` groups. Each global group contains
+`destination` (`output` or `originals`), `subfolder`, and `filename`; a profile
+group is `null` to inherit, or a complete rule. `POST /api/naming/preview`
+accepts `rules`, optional `overrides`, `relative`, and `profile_name`, returning
+`paths` for `pdf`, `text`, `json`, and `original`, plus the preview `timestamp`.
+
 ## Recovery and operation
 
 The watcher receives filesystem events and reconciles recursively at startup and periodically. Temporary/hidden files and symlinks are ignored. Completed uploads join the same queue. Settings and profiles are frozen at enqueue; later changes apply to new jobs.
@@ -88,7 +165,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.2.10`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.3.0`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 

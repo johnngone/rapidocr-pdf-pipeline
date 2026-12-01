@@ -78,9 +78,20 @@ def main():
                 page.goto(base + "/settings")
                 page.wait_for_selector("[name=cpu_threads]")
                 page.locator("[name=cpu_threads]").fill("3")
+                original_rule = page.locator('#file-rules [data-rule="originals"]')
+                original_rule.locator('[data-file-field="destination"]').select_option(
+                    "output"
+                )
+                original_rule.locator('[data-file-field="filename"]').fill(
+                    "source_{date}_{name}"
+                )
+                page.wait_for_function(
+                    "document.querySelector('#naming-preview').textContent.includes('source_')"
+                )
                 page.get_by_role("button", name="Save settings", exact=True).click()
                 page.wait_for_selector('#notice:text("Settings saved.")')
                 assert db.settings().resources.cpu_threads == 3
+                assert db.settings().files.originals.filename == "source_{date}_{name}"
                 assert (
                     page.locator(
                         "#profile-picker, [name=ocr_dpi], [name=image_dpi]"
@@ -95,6 +106,31 @@ def main():
                 assert page.get_by_role("heading", name="Home", exact=True).count() == 0
                 assert page.locator("[name=cpu_threads], #settings-form").count() == 0
                 page.locator("#profile-picker").select_option("small-standard")
+                original_rule = page.locator('#file-rules [data-rule="originals"]')
+                original_rule.locator("[data-inherit]").check()
+                assert original_rule.locator(
+                    '[data-file-field="filename"]'
+                ).is_disabled()
+                assert (
+                    original_rule.locator('[data-file-field="filename"]').input_value()
+                    == "source_{date}_{name}"
+                )
+                original_rule.locator("[data-inherit]").uncheck()
+                original_rule.locator('[data-file-field="filename"]').fill(
+                    "private_{name}"
+                )
+                page.wait_for_function(
+                    "document.querySelector('#naming-preview').textContent.includes('private_document.pdf')"
+                )
+                original_rule.locator('[data-file-field="filename"]').fill("{missing}")
+                page.wait_for_selector("#naming-preview.error")
+                original_rule.locator('[data-file-field="filename"]').fill(
+                    "private_{name}"
+                )
+                page.wait_for_function(
+                    "!document.querySelector('#naming-preview').classList.contains('error')"
+                )
+                original_rule.locator("[data-inherit]").check()
                 original = db.profiles()["small-standard"]["ocr_dpi"]
                 assert page.locator("#save-profile").inner_text() == "Save Current"
                 assert page.locator("#save-new").inner_text() == "Save New"
@@ -139,6 +175,10 @@ def main():
                     and queued["image_dpi"] == 150
                 )
                 assert queued["resources"]["cpu_threads"] == 3
+                assert (
+                    queued["file_rules"]["originals"]["filename"]
+                    == "source_{date}_{name}"
+                )
                 assert db.profiles()["small-standard"]["ocr_dpi"] == original
                 page.locator("#save-profile").click()
                 page.wait_for_selector('#notice:text("Profile saved.")')

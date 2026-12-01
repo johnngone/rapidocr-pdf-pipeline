@@ -5,6 +5,8 @@ let state,
   deleteDeadline = 0,
   settingsWrite = Promise.resolve(),
   refreshing = false;
+let namingTimer,
+  namingRequest = 0;
 async function api(url, method = "GET", body) {
   const r = await fetch(url, {
     method,
@@ -14,7 +16,16 @@ async function api(url, method = "GET", body) {
   if (!r.ok) {
     let j = await r.json().catch(() => ({ detail: r.statusText }));
     throw Error(
-      typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail),
+      typeof j.detail === "string"
+        ? j.detail
+        : Array.isArray(j.detail)
+          ? j.detail
+              .map(
+                (error) =>
+                  `${error.loc.filter((part) => part !== "body").join(".")}: ${error.msg}`,
+              )
+              .join("\n")
+          : JSON.stringify(j.detail),
     );
   }
   return r.json();
@@ -107,31 +118,51 @@ const labels = {
   minimum_free_mb: "Minimum free disk space (MiB)",
 };
 const help = {
-  model: "OCR model size. Small is faster and uses less memory; Medium may recognize difficult text better but needs more time and memory.",
-  ocr_dpi: "Resolution used to render pages for OCR. Higher = more detail, processing time and memory, up to the working-image limits. Does not change preserved output images.",
-  image_dpi: "Assumed resolution for image uploads with missing or invalid DPI metadata. Higher = a smaller physical page size, not more image detail. Blank = use the global fallback.",
-  detection_size: "Pixel size used by the text detector with Detection limit. Higher = potentially more detail, processing time and memory. Does not control output compression.",
-  detection_limit: "Min enlarges the detector image if its shorter side is below Detection resolution. Max shrinks it if its longer side exceeds that resolution. Max is useful for limiting detector workload.",
-  recognition_max_side: "Maximum side length of the OCR working image before detection and recognition. Higher = less reduction of large pages, potentially better small text, and more time and memory.",
-  confidence: "Minimum OCR confidence from 0 to 1. Higher = fewer uncertain results, but more faint or difficult labels may be omitted. Not a guarantee of accuracy.",
-  orientation: "Classify text-line direction to help recognize upside-down text. Can improve oriented labels, with extra processing time.",
-  existing_text: "Replace removes old invisible OCR while retaining visible text and vectors. Skip leaves pages containing text untouched. Rebuild rasterizes pages, replacing native text and vectors with an image.",
-  image_mode: "Preserve retains original image streams. Lossless optimizes without changing decoded pixels. Custom enables color conversion, downsampling and codec controls; these can change the image.",
-  color: "Output image color and bit depth. RGB supports up to 16,777,216 colors; palettes limit the image to the selected number of colors. Grayscale offers 256 or 16 shades; black and white offers 2. Fewer colors or shades usually = smaller files, but less detail. Color reduction changes pixels even with a lossless codec.",
-  codec: "Image encoding. JPEG is lossy; Flate is lossless; Group 4 is lossless for 1-bit black-and-white. Auto selects Group 4 for black-and-white and Flate otherwise. File size depends on the image.",
-  output_dpi: "Maximum output image resolution. Lower = fewer pixels and usually smaller files, with less detail. Images are not upsampled. Blank = keep resolution. OCR runs before lossy output compression.",
-  jpeg_quality: "JPEG quality from 1 to 100. Lower = more compression and smaller files, but more visible artifacts. Higher = better quality and usually larger files. Only affects JPEG output.",
-  jpeg_subsampling: "JPEG color detail: 444 keeps full detail; 422 reduces it; 420 reduces it further. More reduction usually = smaller files, but colored text and lines may blur. No benefit for grayscale.",
-  flate_level: "Lossless compression effort from 1 to 9. Higher = more compression effort and often smaller files, but slower encoding. Decoded pixels stay the same. Only affects Flate output.",
-  dither: "Use a dot pattern to approximate missing shades during color reduction. Can improve gradients but add noise to drawings and increase file size. For black-and-white, dithering replaces the threshold setting.",
-  threshold: "Black-and-white cutoff from 0 to 255 when dithering is off. Higher = more pixels turn black, making lines darker or thicker. Lower = more white, which can erase faint lines. Not a compression-strength control.",
-  deskew: "RapidOCR already straightens detected text crops, so separate page deskew is optional. Leave Off for mixed drawings and text: intentional diagonal labels and drawing lines can confuse automatic angle estimation. For consistently crooked scans, try OCR working image only; text coordinates are mapped back to the original page. OCR plus output page also straightens the visible page and expands its canvas to avoid clipping. Extra deskew adds processing and resampling, with no guaranteed accuracy improvement.",
-  deskew_angle: "Manual rotation in degrees, from -5 to +5; the sign chooses direction. Larger absolute values = more rotation. Blank = estimate a small correction automatically. Use preview to check alignment.",
+  model:
+    "OCR model size. Small is faster and uses less memory; Medium may recognize difficult text better but needs more time and memory.",
+  ocr_dpi:
+    "Resolution used to render pages for OCR. Higher = more detail, processing time and memory, up to the working-image limits. Does not change preserved output images.",
+  image_dpi:
+    "Assumed resolution for image uploads with missing or invalid DPI metadata. Higher = a smaller physical page size, not more image detail. Blank = use the global fallback.",
+  detection_size:
+    "Pixel size used by the text detector with Detection limit. Higher = potentially more detail, processing time and memory. Does not control output compression.",
+  detection_limit:
+    "Min enlarges the detector image if its shorter side is below Detection resolution. Max shrinks it if its longer side exceeds that resolution. Max is useful for limiting detector workload.",
+  recognition_max_side:
+    "Maximum side length of the OCR working image before detection and recognition. Higher = less reduction of large pages, potentially better small text, and more time and memory.",
+  confidence:
+    "Minimum OCR confidence from 0 to 1. Higher = fewer uncertain results, but more faint or difficult labels may be omitted. Not a guarantee of accuracy.",
+  orientation:
+    "Classify text-line direction to help recognize upside-down text. Can improve oriented labels, with extra processing time.",
+  existing_text:
+    "Replace removes old invisible OCR while retaining visible text and vectors. Skip leaves pages containing text untouched. Rebuild rasterizes pages, replacing native text and vectors with an image.",
+  image_mode:
+    "Preserve retains original image streams. Lossless optimizes without changing decoded pixels. Custom enables color conversion, downsampling and codec controls; these can change the image.",
+  color:
+    "Output image color and bit depth. RGB supports up to 16,777,216 colors; palettes limit the image to the selected number of colors. Grayscale offers 256 or 16 shades; black and white offers 2. Fewer colors or shades usually = smaller files, but less detail. Color reduction changes pixels even with a lossless codec.",
+  codec:
+    "Image encoding. JPEG is lossy; Flate is lossless; Group 4 is lossless for 1-bit black-and-white. Auto selects Group 4 for black-and-white and Flate otherwise. File size depends on the image.",
+  output_dpi:
+    "Maximum output image resolution. Lower = fewer pixels and usually smaller files, with less detail. Images are not upsampled. Blank = keep resolution. OCR runs before lossy output compression.",
+  jpeg_quality:
+    "JPEG quality from 1 to 100. Lower = more compression and smaller files, but more visible artifacts. Higher = better quality and usually larger files. Only affects JPEG output.",
+  jpeg_subsampling:
+    "JPEG color detail: 444 keeps full detail; 422 reduces it; 420 reduces it further. More reduction usually = smaller files, but colored text and lines may blur. No benefit for grayscale.",
+  flate_level:
+    "Lossless compression effort from 1 to 9. Higher = more compression effort and often smaller files, but slower encoding. Decoded pixels stay the same. Only affects Flate output.",
+  dither:
+    "Use a dot pattern to approximate missing shades during color reduction. Can improve gradients but add noise to drawings and increase file size. For black-and-white, dithering replaces the threshold setting.",
+  threshold:
+    "Black-and-white cutoff from 0 to 255 when dithering is off. Higher = more pixels turn black, making lines darker or thicker. Lower = more white, which can erase faint lines. Not a compression-strength control.",
+  deskew:
+    "RapidOCR already straightens detected text crops, so separate page deskew is optional. Leave Off for mixed drawings and text: intentional diagonal labels and drawing lines can confuse automatic angle estimation. For consistently crooked scans, try OCR working image only; text coordinates are mapped back to the original page. OCR plus output page also straightens the visible page and expands its canvas to avoid clipping. Extra deskew adds processing and resampling, with no guaranteed accuracy improvement.",
+  deskew_angle:
+    "Manual rotation in degrees, from -5 to +5; the sign chooses direction. Larger absolute values = more rotation. Blank = estimate a small correction automatically. Use preview to check alignment.",
 };
 function formFields(target, obj) {
   target.replaceChildren();
   for (const [key, val] of Object.entries(obj)) {
-    if (key === "resources") continue;
+    if (key === "resources" || key === "files") continue;
     const label = el(
       "label",
       labels[key] ||
@@ -216,7 +247,8 @@ function compatibility() {
   for (const o of codec.options)
     o.disabled =
       (o.value === "jpeg" &&
-        (color.startsWith("palette") || ["gray4", "bilevel"].includes(color))) ||
+        (color.startsWith("palette") ||
+          ["gray4", "bilevel"].includes(color))) ||
       (o.value === "g4" && color !== "bilevel");
   if (codec.selectedOptions[0].disabled) codec.value = "auto";
   f.querySelector("[name=deskew_angle]").disabled =
@@ -265,24 +297,30 @@ function loadProfile() {
     );
     $("#profile-fields").append(group);
   }
+  renderFileRules(state.profiles[profileID].files, true);
   newProfile(false);
   compatibility();
   profileChanged();
 }
 function currentProfile() {
   const p = readFields($("#profile-fields"), state.profiles[profileID]);
+  p.files = readFileRules(true);
   if (p.image_mode !== "custom")
     Object.assign(p, { color: "preserve", codec: "auto", output_dpi: null });
   return p;
 }
 function profileChanged() {
-  const modified = JSON.stringify(currentProfile()) !== JSON.stringify(state.profiles[profileID]);
+  const modified =
+    JSON.stringify(currentProfile()) !==
+    JSON.stringify(state.profiles[profileID]);
   const picker = $("#profile-picker");
   picker.classList.toggle("modified", modified);
   for (const option of picker.options)
-    option.textContent = state.profiles[option.value].name +
+    option.textContent =
+      state.profiles[option.value].name +
       (modified && option.value === profileID ? " - modified" : "");
   $("#save-profile").disabled = !$("#new-profile-name").hidden || !modified;
+  queueNamingPreview();
 }
 function newProfile(show) {
   for (const id of ["new-profile-name", "create-profile", "cancel-profile"])
@@ -355,7 +393,8 @@ function setupProfiles() {
     $("#profile-picker").disabled = true;
     try {
       const p = await api("/api/profiles/" + profileID, "PUT", {
-        ...state.profiles[profileID], name,
+        ...state.profiles[profileID],
+        name,
       });
       state.profiles[profileID] = p;
       profilesInto($("#profile-picker"), profileID);
@@ -433,11 +472,14 @@ function setupSettings() {
   const { default_profile, image_dpi, ...global } = state.settings;
   formFields($("#settings-fields"), global);
   formFields($("#resource-fields"), state.settings.resources);
+  renderFileRules(state.settings.files, false);
+  queueNamingPreview();
   $("#settings-form").onsubmit = async (e) => {
     e.preventDefault();
     try {
       const v = readFields($("#settings-fields"), global);
       v.resources = readFields($("#resource-fields"), state.settings.resources);
+      v.files = readFileRules(false);
       await saveSettings(v);
       notice("Settings saved.");
     } catch (e) {
@@ -456,6 +498,120 @@ function setupSettings() {
       notice(e.message);
     }
   };
+}
+function renderFileRules(value, override) {
+  const target = $("#file-rules");
+  target.replaceChildren();
+  for (const [key, title] of [
+    ["ocr", "OCR outputs"],
+    ["originals", "Originals"],
+  ]) {
+    const group = el("fieldset"),
+      fields = el("div", undefined, "fields");
+    group.dataset.rule = key;
+    group.append(el("legend", title));
+    let inherited = override && !value[key];
+    if (override) {
+      const label = el("label", "Use global settings"),
+        check = el("input");
+      check.type = "checkbox";
+      check.checked = inherited;
+      check.dataset.inherit = key;
+      label.prepend(check);
+      group.append(label);
+      check.onchange = () => {
+        if (check.checked) {
+          const defaults = state.settings.files[key];
+          for (const input of fields.querySelectorAll("[data-file-field]"))
+            input.value = defaults[input.dataset.fileField];
+        }
+        for (const input of fields.querySelectorAll("[data-file-field]"))
+          input.disabled = check.checked;
+      };
+    }
+    const effective = value[key] || state.settings.files[key];
+    for (const [field, title, tip] of [
+      [
+        "destination",
+        "Destination",
+        "Choose a mounted folder. OCR outputs and originals may share it with different names.",
+      ],
+      [
+        "subfolder",
+        "Subfolder template",
+        "Relative to the chosen mount. Use {relative_dir} to keep input folders, date tokens for dated folders, or leave blank for no subfolder.",
+      ],
+      [
+        "filename",
+        "Filename template",
+        "Base name only; extensions are automatic. Example: original_{date}_{name}. See Template help for all tokens.",
+      ],
+    ]) {
+      const label = el("label", title),
+        input = el(field === "destination" ? "select" : "input");
+      if (field === "destination")
+        options(
+          input,
+          { output: "Output", originals: "Originals" },
+          effective[field],
+        );
+      else input.value = effective[field];
+      input.dataset.fileField = field;
+      input.disabled = inherited;
+      label.title = input.title = tip;
+      label.append(input);
+      fields.append(label);
+    }
+    group.append(fields);
+    target.append(group);
+  }
+  target.oninput = target.onchange = () => {
+    if (override) profileChanged();
+    else queueNamingPreview();
+  };
+  $("#naming-sample").oninput = queueNamingPreview;
+}
+function readFileRules(override) {
+  const result = {};
+  for (const group of $("#file-rules").children) {
+    result[group.dataset.rule] =
+      override && group.querySelector("[data-inherit]").checked
+        ? null
+        : Object.fromEntries(
+            Array.from(group.querySelectorAll("[data-file-field]"), (input) => [
+              input.dataset.fileField,
+              input.value,
+            ]),
+          );
+  }
+  return result;
+}
+function queueNamingPreview() {
+  clearTimeout(namingTimer);
+  const request = ++namingRequest;
+  namingTimer = setTimeout(async () => {
+    const profile = !!$("#profile-form"),
+      output = $("#naming-preview");
+    if (!output) return;
+    try {
+      const result = await api("/api/naming/preview", "POST", {
+        rules: profile ? state.settings.files : readFileRules(false),
+        overrides: profile ? readFileRules(true) : {},
+        relative: $("#naming-sample").value,
+        profile_name:
+          state.profiles[profileID || state.settings.default_profile].name,
+      });
+      if (request !== namingRequest) return;
+      output.textContent = Object.entries(result.paths)
+        .map(([key, path]) => `${key}: ${path}`)
+        .join("\n");
+      output.classList.remove("error");
+    } catch (error) {
+      if (request !== namingRequest) return;
+      output.textContent = error.message;
+      output.classList.add("error");
+    }
+  }, 250);
 }
 function time(s) {
   return s >= 60
@@ -586,9 +742,25 @@ async function refresh() {
     let s = await api("/api/status");
     if (!state) state = s;
     else {
+      const filesChanged =
+        JSON.stringify(state.settings.files) !==
+        JSON.stringify(s.settings.files);
       state.settings = s.settings;
       state.health = s.health;
       state.metrics = s.metrics;
+      if (
+        filesChanged &&
+        $("#profile-form") &&
+        $("#file-rules").children.length
+      ) {
+        for (const group of $("#file-rules").children) {
+          if (!group.querySelector("[data-inherit]").checked) continue;
+          for (const input of group.querySelectorAll("[data-file-field]"))
+            input.value =
+              state.settings.files[group.dataset.rule][input.dataset.fileField];
+        }
+        queueNamingPreview();
+      }
     }
     let m = s.metrics;
     $("#metrics").textContent =

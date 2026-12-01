@@ -7,7 +7,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .config import Profile, Settings, builtin_profiles
+from .config import Profile, Settings, FileRules, builtin_profiles
+from .naming import context_for, effective_rules, destinations
 
 TERMINAL = {"completed", "failed", "cancelled", "superseded"}
 ACTIVE = {"queued", "staging", "processing", "verifying", "publishing", "archiving"}
@@ -27,7 +28,7 @@ class Database:
                 CREATE INDEX IF NOT EXISTS jobs_source ON jobs(source_key, fingerprint);
                 CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state, created);
                 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, kind TEXT NOT NULL, created REAL NOT NULL);
-                PRAGMA user_version=1;
+                CREATE TABLE IF NOT EXISTS artifact_paths(path TEXT PRIMARY KEY, job_id TEXT NOT NULL);
             """)
             initialized = con.execute(
                 "INSERT OR IGNORE INTO settings VALUES(1,?)",
@@ -41,6 +42,20 @@ class Database:
                         for key, value in builtin_profiles().items()
                     ],
                 )
+            if con.execute("PRAGMA user_version").fetchone()[0] < 2:
+                for row in con.execute("SELECT id,body FROM jobs"):
+                    job = json.loads(row[1])
+                    paths = list(job.get("outputs", {}).values())
+                    if job.get("archive") and not job.get("reprocess"):
+                        paths.append(job["archive"])
+                    con.executemany(
+                        "INSERT OR IGNORE INTO artifact_paths VALUES(?,?)",
+                        [
+                            (str(Path(path).absolute()).casefold(), row[0])
+                            for path in paths
+                        ],
+                    )
+                con.execute("PRAGMA user_version=2")
 
     @contextmanager
     def connection(self, write=False):
@@ -204,6 +219,8 @@ class Database:
             "completed_pages": 0,
             "attempt": 1,
         }
+        job["file_rules"] = effective_rules(settings, Profile.model_validate(selected))
+        job["naming_context"] = context_for(relative, selected["name"], job["id"])
         with self.connection(True) as con:
             if (
                 not reprocess
@@ -262,39 +279,55 @@ class Database:
             job = json.loads(row[0])
             if row[1]:
                 return job
-            relative = Path(job["relative"])
+            rules = job.get("file_rules", FileRules().model_dump())
+            context = job.get("naming_context")
+            if context is None:
+                from datetime import datetime
+
+                context = context_for(
+                    job["relative"],
+                    job["profile"]["name"],
+                    job_id,
+                    datetime.fromtimestamp(job["created"]).astimezone().isoformat(),
+                )
             for suffix in ("", "__" + job_id[:8], "__" + job_id):
-                stem = relative.stem + suffix
-                base = relative.parent / stem
-                destination_key = base.as_posix().casefold()
-                archive = (
-                    originals / relative.parent / (stem + ".original" + relative.suffix)
+                paths = destinations(
+                    rules,
+                    context,
+                    job["relative"],
+                    output,
+                    originals,
+                    suffix,
+                    job["source"] if job["reprocess"] else None,
                 )
-                pdf_suffix = (
-                    relative.suffix if relative.suffix.lower() == ".pdf" else ".pdf"
-                )
-                targets = {
-                    "pdf": str(output / (str(base) + pdf_suffix)),
-                    "text": str(output / (str(base) + ".txt")),
-                    "json": str(output / (str(base) + ".json")),
-                }
-                exists = any(Path(p).exists() for p in targets.values()) or (
-                    not job["reprocess"] and archive.exists()
-                )
-                if (
-                    exists
-                    or con.execute(
-                        "SELECT 1 FROM jobs WHERE destination_key=?", (destination_key,)
+                claims = [
+                    path
+                    for kind, path in paths.items()
+                    if not (kind == "original" and job["reprocess"])
+                ]
+                keys = [str(Path(path).absolute()).casefold() for path in claims]
+                if any(Path(path).exists() for path in claims) or any(
+                    con.execute(
+                        "SELECT 1 FROM artifact_paths WHERE path=?", (key,)
                     ).fetchone()
+                    for key in keys
                 ):
                     continue
                 job.update(
-                    outputs=targets,
-                    archive=job["source"] if job["reprocess"] else str(archive),
+                    outputs={
+                        key: value for key, value in paths.items() if key != "original"
+                    },
+                    archive=paths["original"],
+                    file_rules=rules,
+                    naming_context=context,
+                )
+                con.executemany(
+                    "INSERT INTO artifact_paths VALUES(?,?)",
+                    [(key, job_id) for key in keys],
                 )
                 con.execute(
                     "UPDATE jobs SET destination_key=?,body=? WHERE id=?",
-                    (destination_key, json.dumps(job), job_id),
+                    ("paths:" + job_id, json.dumps(job), job_id),
                 )
                 return job
             raise FileExistsError("Cannot reserve a unique output name")

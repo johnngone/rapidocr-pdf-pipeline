@@ -110,6 +110,9 @@ nav [aria-current="page"] {
 #upload-submit:enabled {
   color: #176b24;
 }
+#queue-panel #metrics {
+  margin-top: 1rem;
+}
 #delete-profile.confirming {
   color: white;
   background: #a00;

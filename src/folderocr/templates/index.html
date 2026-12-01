@@ -41,6 +41,7 @@
     </div>
     <form id="profile-form">
       <div id="profile-fields"></div>
+      {% include 'naming.html' %}
     </form>
   </section>
   <aside id="queue-panel" aria-label="Upload and queue">
@@ -65,6 +66,7 @@
   <form id="settings-form">
     <section><h2>Queue</h2><div id="settings-fields" class="fields"></div></section>
     <section><h2>Resources</h2><div id="resource-fields" class="fields"></div></section>
+    {% include 'naming.html' %}
     <button>Save settings</button>
   </form>
   <section><h2>Configuration</h2><a href="/api/config/export">Export JSON</a><label>Import JSON <input id="import" type="file" accept=".json"></label></section>

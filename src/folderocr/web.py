@@ -20,7 +20,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .config import Paths, Profile, Settings
+from .config import Paths, Profile, Settings, NamingPreview
 from .db import ACTIVE, TERMINAL
 from .files import SUPPORTED, atomic_json, contained, fingerprint, publish
 from .service import Service
@@ -40,7 +40,7 @@ def create_app(paths: Paths | None = None, background=True):
         yield
         service.stop()
 
-    app = FastAPI(title="PDF Folder OCR", version="0.2.10", lifespan=lifespan)
+    app = FastAPI(title="PDF Folder OCR", version="0.3.0", lifespan=lifespan)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=PACKAGE / "templates")
@@ -301,6 +301,28 @@ def create_app(paths: Paths | None = None, background=True):
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         return {"selected": selected, "profiles": service.db.profiles()}
+
+    @app.post("/api/naming/preview")
+    def naming_preview(value: NamingPreview):
+        from .naming import context_for, destinations
+
+        if Path(value.relative).suffix.lower() not in SUPPORTED:
+            raise ValueError(
+                "Sample input must have a supported PDF or image extension"
+            )
+        rules = {
+            key: (
+                getattr(value.overrides, key) or getattr(value.rules, key)
+            ).model_dump()
+            for key in ("ocr", "originals")
+        }
+        context = context_for(value.relative, value.profile_name, "0" * 32)
+        return {
+            "paths": destinations(
+                rules, context, value.relative, paths.output, paths.originals
+            ),
+            "timestamp": context["timestamp"],
+        }
 
     @app.get("/api/config/export")
     def export():
