@@ -1,10 +1,11 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>rapidocr-pdf-pipeline</Name>
-  <Repository>ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.9</Repository>
+  <Repository>ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.10</Repository>
   <Registry>https://ghcr.io/johnngone/rapidocr-pdf-pipeline</Registry>
   <Network>bridge</Network><Privileged>false</Privileged>
   <Support>https://github.com/johnngone/rapidocr-pdf-pipeline/issues</Support>
+  <Icon>https://raw.githubusercontent.com/johnngone/rapidocr-pdf-pipeline/v0.2.10/src/folderocr/static/icon-192.png</Icon>
   <Project>https://github.com/johnngone/rapidocr-pdf-pipeline</Project>
   <Overview>Local watched-folder OCR with searchable PDFs, verified original archiving, image processing and a lightweight dashboard. CPU works by default. GPU exposure requires the NVIDIA Driver plugin and --runtime=nvidia in Extra Parameters; select processing in the dashboard. Start with copies in test folders.</Overview>
   <Category>Productivity: Tools:</Category><WebUI>http://[IP]:[PORT:8080]</WebUI><TemplateURL>https://raw.githubusercontent.com/johnngone/rapidocr-pdf-pipeline/main/unraid/rapidocr-pdf-pipeline.xml</TemplateURL>
