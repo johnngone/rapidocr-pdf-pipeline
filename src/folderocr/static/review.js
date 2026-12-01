@@ -4,7 +4,8 @@ const $ = (s) => document.querySelector(s),
 let job,
   angle = 0,
   profiles,
-  selected = 1;
+  selected = 1,
+  available = [];
 const records = new Map(),
   pending = new Map();
 async function api(path, body) {
@@ -153,9 +154,10 @@ async function loadPage(number) {
   pending.delete(number);
 }
 async function jump() {
-  const number = Math.max(
-    1,
-    Math.min(job.completed_pages || 1, Number($("#page").value) || 1),
+  const wanted = Number($("#page").value) || available[0];
+  const number = available.reduce(
+    (best, n) => (Math.abs(n - wanted) < Math.abs(best - wanted) ? n : best),
+    available[0],
   );
   await loadPage(number);
   const side = $("#source-side").offsetWidth ? "source" : "text";
@@ -172,7 +174,7 @@ function continuousPages() {
       },
       { rootMargin: "600px 0px" },
     );
-    for (let number = 1; number <= job.completed_pages; number++) {
+    for (const number of available) {
       const page = document.createElement("div"),
         title = document.createElement("p"),
         content = document.createElement("div");
@@ -180,8 +182,9 @@ function continuousPages() {
       page.dataset.page = number;
       title.textContent = `Page ${number}`;
       content.id = `${side}-page-${number}`;
-      const size =
-        records.get(1)[side === "source" ? "source_size_pt" : "size_pt"];
+      const size = records.get(available[0])[
+        side === "source" ? "source_size_pt" : "size_pt"
+      ];
       content.style.aspectRatio = `${size[0]} / ${size[1]}`;
       page.append(title, content);
       pane.append(page);
@@ -265,9 +268,13 @@ async function boot() {
     }
   };
   if (!job.completed_pages) throw Error("No completed pages available yet.");
-  records.set(1, await api(`/api/jobs/${id}/pages/1`));
+  available =
+    job.completed_page_numbers ||
+    Array.from({ length: job.completed_pages }, (_, i) => i + 1);
+  selected = available[0];
+  records.set(selected, await api(`/api/jobs/${id}/pages/${selected}`));
   continuousPages();
   renderAll();
-  select(1);
+  select(selected);
 }
 boot().catch((e) => ($("#notice").textContent = e.message));

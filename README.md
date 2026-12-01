@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.4.5
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.0
 ```
 
 | Mount | Purpose |
@@ -56,9 +56,17 @@ Run `python tools/compression_benchmark.py SOURCE.pdf artifacts/compression-comp
 
 Existing-text policies are replace invisible OCR, skip text-containing pages, or explicitly rebuild pages as images. Replacement filters PDF content streams, including forms, while retaining visible native text and vectors. Rare hidden runs interleaved with visible text are retained if needed to preserve positioning and reported as warnings. Rebuild deliberately rasterizes native content.
 
-Deskew can affect only the OCR working image or the output page too. Automatic estimation is limited to +/-5 degrees; manual overrides support previews. Output deskew expands the canvas. OCR runs on original-quality input before output compression. Geometry, source/output quadrilaterals and affine transforms are recorded in PDF points, with a top-left origin.
+Deskew can affect only the OCR working image or the output page too. Automatic estimation is limited to +/-5 degrees; manual overrides support previews. Output deskew expands the canvas. OCR reads original-quality input independently of output compression. Geometry, source/output quadrilaterals and affine transforms are recorded in PDF points, with a top-left origin.
 
 Open Review from History to compare source and positioned text using the main browser scrollbar, with source and text side by side. Pages load as you scroll; the page field jumps directly to a page. Zoom, rotation, boxes and overlay apply across loaded pages. Mobile has a source/text toggle. A selected-page before/after preview applies a saved profile without queuing the document or moving its original. Compression preview sizes apply only to that page.
+
+## Workers and resources
+
+Global Resources in Settings includes editable **OCR workers**, **Compression workers**, **CPU threads per OCR worker**, and **Concurrent documents** controls. New installations default to two OCR workers, three threads per OCR worker, four compression workers, and one concurrent document. Existing saved values are retained. OCR uses persistent child processes that take the next unfinished page. Finished pages are checkpointed independently and final text is placed in page order, even when recognition finishes out of order. Review can open the pages that are already complete.
+
+Compression workers encode unique embedded images in parallel during preflight. Shared images remain shared; compression is not repeated after OCR. Keeping compression before recognition preserves fail-before-OCR checks. The compressed base PDF and preflight deskew angles are reused while OCR continues to read the original-quality source. This avoids an additional OCR/compression overlap queue and repeat lossy encoding.
+
+Worker activity is limited across documents using crash-released OS locks under `/data/worker-slots`. The lowest limit in active job snapshots applies; settings changes affect newly queued jobs. Concurrent documents still limits document coordinators. CPU inference demand can approach OCR workers multiplied by CPU threads, plus compression work. Each OCR process loads separate models; GPU workers also load separate GPU sessions and their memory-arena setting is per session, not a total VRAM cap. Higher settings can increase memory use and reduce speed.
 
 ## File Management
 
@@ -144,7 +152,11 @@ accepts `rules`, optional `overrides`, `relative`, and `profile_name`, returning
 
 The watcher receives filesystem events and reconciles recursively at startup and periodically. Temporary/hidden files and symlinks are ignored. Completed uploads join the same queue. Settings and profiles are frozen at enqueue; later changes apply to new jobs.
 
-Each worker snapshots and hash-verifies its source. Valid page checkpoints survive restart, cancellation and retry. Outputs are validated, staged, and atomically published without overwriting existing files. A document's three output files are published individually; a publication manifest lets recovery finish an interrupted set. Completion is recorded only after the original has been copied/moved and hash-verified. An archive failure retains the input and retry resumes finalization without OCR.
+Before OCR, preflight checks destination writes and atomic publication, available disk space, unsupported image structures, every page at OCR resolution, deskew/output geometry, text-layer fonts, and an actual output conversion/compression pass. The dashboard shows preflight progress. The verified compressed base PDF is checkpointed and reused after OCR, so conversion/compression runs once. Destination checks run again on retry. This adds an upfront rendering pass but avoids discovering predictable output incompatibilities after OCR. Use Preserve images or explicitly rebuild pages when a document contains unsupported image structures. Later disk, device, inference or output-verification failures can still occur; originals remain protected.
+
+Each document coordinator snapshots and hash-verifies its source. Valid page checkpoints survive restart, cancellation and retry. Outputs are validated, staged, and atomically published without overwriting existing files. A document's three output files are published individually; a publication manifest lets recovery finish an interrupted set. Completion is recorded only after the original has been copied/moved and hash-verified. An archive failure retains the input and retry resumes finalization without OCR.
+
+Cancellation stops child processes; retries validate the compressed base and completed-page checkpoints before reuse. Old checkpoint formats are regenerated.
 
 Failed unchanged files remain in input and are not retried automatically. Correct the failure and use Retry, or change the input. Reprocess uses an archived original and reserves a new output version. Queue pause does not interrupt active work; cancel stops its worker. Cancellation is disabled during publishing/archiving to protect finalization.
 
@@ -168,13 +180,15 @@ folder-ocr --root .runtime --models .models
 
 `tools/validate_manuals.py` accepts arbitrary local PDF paths and runs complete OCR/archive, source hash, per-page pixel and independent PDFium extraction checks in an isolated `artifacts` folder. Never add private samples or reports to Git. Optional `OCR_BROWSER` selects an already-installed Chromium browser for local UI checks.
 
+Run `python tools/pipeline_benchmark.py ISOLATED_ROOT SAMPLE.pdf [SAMPLE.pdf ...]` to compare worker/thread settings using copies of sample PDFs. Each document starts a fresh coordinator process, as in the live queue. It records end-to-end, preflight/compression and OCR wall times plus peak process-tree RSS. It does not change the supplied PDFs or the live app's settings. Benchmark output is private runtime data and should stay outside Git.
+
 CI caches checksum-verified model downloads and cancels superseded branch runs. Docker layers separate runtime requirements from application/version changes so cached dependencies and models can be reused. The first build after a layer-layout change populates the new cache.
 
 CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container build, and an offline CPU upload/OCR/archive smoke test. Physical GPU acceptance and external PDF viewer behavior still require target-machine testing. Tests do not establish recognition accuracy on every drawing or guarantee language-model retrieval quality.
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.4.5`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.5.0`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 
@@ -183,5 +197,3 @@ Before every public commit, inspect `git diff --cached`, run `python tools/priva
 PDF/A certification, Office conversion, other OCR engines, regional retry heuristics and automatic RAG indexing are deferred. Text/coordinate sidecars provide a basis for later indexing.
 
 AGPL-3.0-or-later; see `LICENSE` and `THIRD_PARTY_NOTICES.md`.
-
-Before OCR, preflight checks destination writes and atomic publication, available disk space, unsupported image structures, every page at OCR resolution, deskew/output geometry, text-layer fonts, and an actual output conversion/compression pass. The dashboard shows preflight progress. Successful preflight is checkpointed for retries; destination checks run again. This adds an upfront rendering/conversion pass but avoids discovering predictable output incompatibilities after OCR. Use Preserve images or explicitly rebuild pages when a document contains unsupported image structures. Later disk, device, inference or output-verification failures can still occur; originals remain protected.

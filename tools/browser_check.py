@@ -77,7 +77,10 @@ def main():
                 page.screenshot(path=str(root / f"{mode}-history.png"), full_page=True)
                 page.goto(base + "/settings")
                 page.wait_for_selector("[name=cpu_threads]")
-                page.locator("[name=cpu_threads]").fill("3")
+                page.locator("[name=cpu_threads]").fill("4")
+                page.locator("[name=ocr_workers]").fill("3")
+                page.locator("[name=compression_workers]").fill("2")
+                page.locator("[name=concurrency]").fill("2")
                 assert page.locator("#file-override-label").is_hidden()
                 assert page.locator("#file-custom").is_visible()
                 page.locator('[data-file-field="save_text"]').uncheck()
@@ -102,7 +105,20 @@ def main():
                 assert page.locator("section#naming > legend").count() == 0
                 assert not db.settings().files.ocr.save_text
                 assert not db.settings().files.ocr.save_json
-                assert db.settings().resources.cpu_threads == 3
+                assert db.settings().resources.ocr_workers == 3
+                assert db.settings().resources.compression_workers == 2
+                assert db.settings().resources.cpu_threads == 4
+                assert db.settings().resources.concurrency == 2
+                page.reload()
+                page.wait_for_selector("[name=cpu_threads]")
+                for key, value in {
+                    "cpu_threads": "4",
+                    "ocr_workers": "3",
+                    "compression_workers": "2",
+                    "concurrency": "2",
+                }.items():
+                    control = page.locator(f"[name={key}]")
+                    assert control.is_enabled() and control.input_value() == value
                 assert db.settings().files.originals.filename == "source_{date}_{name}"
                 assert (
                     page.locator(
@@ -199,7 +215,7 @@ def main():
                     queued["profile"]["ocr_dpi"] == int(dpi)
                     and queued["image_dpi"] == 150
                 )
-                assert queued["resources"]["cpu_threads"] == 3
+                assert queued["resources"]["cpu_threads"] == 4
                 assert (
                     queued["file_rules"]["originals"]["filename"]
                     == "source_{date}_{name}"
@@ -225,7 +241,7 @@ def main():
                 assert page.locator("[name=jpeg2000_ratio]").is_enabled()
                 page.locator("[name=jpeg2000_ratio]").fill("200")
                 page.locator("[name=output_dpi]").fill("")
-                assert db.settings().resources.cpu_threads == 3
+                assert db.settings().resources.cpu_threads == 4
                 page.locator("#save-new").click()
                 assert page.locator("#save-new").is_hidden()
                 page.get_by_placeholder("Profile name").fill(mode + " profile")
@@ -255,7 +271,7 @@ def main():
                     .inner_text()
                     .endswith(" - modified")
                 )
-                assert db.settings().resources.cpu_threads == 3
+                assert db.settings().resources.cpu_threads == 4
                 page.locator("#rename-profile").click()
                 assert page.locator("#rename-profile").is_hidden()
                 page.locator("#rename-name").fill(mode + " renamed")
@@ -304,7 +320,7 @@ def main():
                 )
                 assert (
                     queued["profile_id"] == saved_id
-                    and queued["resources"]["cpu_threads"] == 3
+                    and queued["resources"]["cpu_threads"] == 4
                 )
                 assert (
                     page.locator("#drop-zone").evaluate(
@@ -404,6 +420,12 @@ def main():
                 assert page.evaluate(
                     "document.documentElement.scrollWidth <= innerWidth+1"
                 ), "Horizontal page overflow"
+                db.update(job["id"], completed_pages=1, completed_page_numbers=[2])
+                page.goto(base + "/review/" + job["id"])
+                page.wait_for_selector("#text-page-2 text", state="attached")
+                assert page.locator("#source-page-1").count() == 0
+                assert page.locator("#page").input_value() == "2"
+                db.update(job["id"], completed_pages=2, completed_page_numbers=[1, 2])
                 page.close()
             browser.close()
             assert not errors, errors

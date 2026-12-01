@@ -112,7 +112,9 @@ const labels = {
   jpeg_quality: "JPEG quality",
   jpeg2000_ratio: "JPEG 2000 compression ratio",
   deskew_angle: "Deskew angle (°)",
-  cpu_threads: "CPU threads per worker",
+  cpu_threads: "CPU threads per OCR worker",
+  ocr_workers: "OCR workers",
+  compression_workers: "Compression workers",
   concurrency: "Concurrent documents",
   gpu_concurrency: "Concurrent GPU documents",
   gpu_device: "GPU device index",
@@ -125,6 +127,12 @@ const labels = {
   minimum_free_mb: "Minimum free disk space (MiB)",
 };
 const help = {
+  ocr_workers:
+    "Maximum active OCR page workers across all documents, from 1 to 16. Each process loads its own models and takes the next available page. Higher = potentially faster single documents, with more CPU and RAM use. Queued jobs keep their resource snapshot; the lowest active job limit applies.",
+  compression_workers:
+    "Maximum concurrent image encoders across all documents, from 1 to 16. Compresses unique image objects during preflight; shared images stay shared. The verified result is reused after OCR. Higher can speed JPEG 2000 but increases CPU and RAM use.",
+  cpu_threads:
+    "CPU inference threads per OCR worker. Approximate inference workload = OCR workers multiplied by threads; compression workers use additional CPU. More threads do not guarantee more speed. GPU workers also use CPU for page preparation.",
   model:
     "OCR model size. Small is faster and uses less memory; Medium may recognize difficult text better but needs more time and memory.",
   ocr_dpi:
@@ -150,7 +158,7 @@ const help = {
   codec:
     "Image encoding. JPEG and JPEG 2000 are lossy; Flate is lossless; Group 4 is lossless for 1-bit black-and-white. Auto selects Group 4 for black-and-white and Flate otherwise. File size depends on the image.",
   output_dpi:
-    "Maximum output image resolution. Lower = fewer pixels and usually smaller files, with less detail. Images are not upsampled. Blank = keep resolution. OCR runs before lossy output compression.",
+    "Maximum output image resolution. Lower = fewer pixels and usually smaller files, with less detail. Images are not upsampled. Blank = keep resolution. OCR always reads the original-quality source, independently of output compression.",
   jpeg_quality:
     "JPEG quality from 1 to 100. Lower = more compression and smaller files, but more visible artifacts. Higher = better quality and usually larger files. Only affects JPEG output. Try 60 for a starting point or 30 for stronger compression; inspect fine text in preview.",
   jpeg2000_ratio:
@@ -203,6 +211,9 @@ function formFields(target, obj) {
       if (key === "output_dpi") input.placeholder = "Unchanged";
     }
     const range = {
+      ocr_workers: [1, 16, 1],
+      compression_workers: [1, 16, 1],
+      cpu_threads: [1, 256, 1],
       jpeg_quality: [1, 100, 1],
       jpeg2000_ratio: [1, 200, "any"],
       flate_level: [1, 9, 1],
@@ -711,7 +722,7 @@ function renderJobs(jobs) {
       p,
       el(
         "div",
-        `${j.profile.name} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${j.resources.cpu_threads} CPU threads` +
+        `${j.profile.name} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${j.resources.ocr_workers || 1} OCR workers, ${j.resources.cpu_threads} threads each, ${j.resources.compression_workers || 1} compression workers` +
           (j.runtime?.providers
             ? ` · ${[...new Set(j.runtime.providers.flat())].join(", ")}`
             : ""),

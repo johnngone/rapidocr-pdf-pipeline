@@ -131,7 +131,7 @@ def test_archive_failure_retry_without_ocr(paths, db, monkeypatch):
     assert db.get(j["id"])["state"] == "completed" and FakeEngine.calls == calls
 
 
-def test_checkpoint_resume_and_cancel(paths, db):
+def test_legacy_checkpoint_resume_and_cancel(paths, db):
     class Interrupt(FakeEngine):
         count = 0
 
@@ -142,6 +142,14 @@ def test_checkpoint_resume_and_cancel(paths, db):
             return super().recognize(image)
 
     j = enqueue(paths, db, image=True, pages=2)
+    db.update(
+        j["id"],
+        resources={
+            key: value
+            for key, value in j["resources"].items()
+            if key not in {"ocr_workers", "compression_workers"}
+        },
+    )
     with pytest.raises(RuntimeError):
         process_job(j["id"], paths, engine_factory=Interrupt)
     assert db.get(j["id"])["completed_pages"] == 1
@@ -458,7 +466,7 @@ def test_preflight_failures_do_not_start_ocr(paths, db, monkeypatch, failure):
         monkeypatch.setattr(pdf, "raster_for_ocr", render)
     else:
 
-        def fail(*args):
+        def fail(*args, **kwargs):
             raise ValueError("unsupported output")
 
         monkeypatch.setattr(

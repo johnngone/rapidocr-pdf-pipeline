@@ -458,7 +458,49 @@ def validate_image_processing(source, profile):
                 _check_image(obj, scales.get(obj.objgen[0], 1.0))
 
 
-def optimize_images(source: Path, destination: Path, profile: Profile):
+def _compress_image(task):
+    source, xref, scale, options, target, data, job_id, workers = task
+    from .parallel import worker_slot
+
+    profile = Profile.model_validate(options)
+    with worker_slot(data, "compression", workers, job_id), pikepdf.open(source) as pdf:
+        obj = pdf.get_object((xref, 0))
+        try:
+            image = pikepdf.PdfImage(obj).as_pil_image()
+            if scale < 0.999:
+                image = image.resize(
+                    (
+                        max(1, math.ceil(image.width * scale)),
+                        max(1, math.ceil(image.height * scale)),
+                    ),
+                    Image.Resampling.LANCZOS,
+                )
+            _replace_image(pdf, obj, image, profile)
+            with pikepdf.Pdf.new() as encoded:
+                encoded.Root.Payload = encoded.copy_foreign(obj)
+                encoded.save(target)
+        except Exception as error:
+            raise ValueError(
+                f"Cannot transform embedded image {xref}: {error}"
+            ) from error
+    return xref, target
+
+
+def optimize_images(
+    source: Path,
+    destination: Path,
+    profile: Profile,
+    *,
+    workers=1,
+    data=None,
+    job_id=None,
+    check=lambda: None,
+    progress=lambda done, total: None,
+):
+    import tempfile
+    from contextlib import closing
+    from .parallel import bounded_map
+
     if profile.image_mode == "preserve":
         import shutil
 
@@ -467,30 +509,57 @@ def optimize_images(source: Path, destination: Path, profile: Profile):
     scales = _image_scales(source, profile) if profile.image_mode == "custom" else {}
     with pikepdf.open(source) as pdf:
         if profile.image_mode == "custom":
-            for obj in pdf.objects:
-                if (
-                    not isinstance(obj, pikepdf.Stream)
-                    or obj.get("/Subtype") != pikepdf.Name.Image
-                ):
-                    continue
-                scale = scales.get(obj.objgen[0], 1.0)
-                if not _check_image(obj, scale):
-                    continue
-                try:
-                    image = pikepdf.PdfImage(obj).as_pil_image()
-                    if scale < 0.999:
-                        image = image.resize(
-                            (
-                                max(1, math.ceil(image.width * scale)),
-                                max(1, math.ceil(image.height * scale)),
-                            ),
-                            Image.Resampling.LANCZOS,
-                        )
-                    _replace_image(pdf, obj, image, profile)
-                except Exception as error:
-                    raise ValueError(
-                        f"Cannot transform embedded image {obj.objgen[0]}: {error}"
-                    ) from error
+            # Compress unique image objects, not individual pages. Shared image
+            # references remain shared after encoding and final assembly.
+            images = [
+                obj.objgen[0]
+                for obj in pdf.objects
+                if isinstance(obj, pikepdf.Stream)
+                and obj.get("/Subtype") == pikepdf.Name.Image
+                and _check_image(obj, scales.get(obj.objgen[0], 1.0))
+            ]
+            with tempfile.TemporaryDirectory(
+                prefix="compression-", dir=source.parent
+            ) as directory:
+                tasks = (
+                    (
+                        source,
+                        xref,
+                        scales.get(xref, 1.0),
+                        profile.model_dump(),
+                        str(Path(directory) / f"{xref}.pdf"),
+                        data,
+                        job_id,
+                        workers,
+                    )
+                    for xref in images
+                )
+                with closing(
+                    bounded_map(
+                        _compress_image,
+                        tasks,
+                        min(workers, max(1, len(images))),
+                        check=check,
+                    )
+                ) as results:
+                    for done, (xref, path) in enumerate(results, 1):
+                        with pikepdf.open(path) as encoded:
+                            replacement = pdf.copy_foreign(encoded.Root.Payload)
+                            obj = pdf.get_object((xref, 0))
+                            for key in list(obj.keys()):
+                                if key not in {"/Length", "/Filter", "/DecodeParms"}:
+                                    del obj[key]
+                            for key, value in replacement.items():
+                                if key not in {"/Length", "/Filter", "/DecodeParms"}:
+                                    obj[key] = value
+                            obj.write(
+                                replacement.read_raw_bytes(),
+                                filter=replacement.get("/Filter"),
+                                decode_parms=replacement.get("/DecodeParms"),
+                            )
+                        Path(path).unlink()
+                        progress(done, len(images))
+        check()
         pdf.save(
             destination,
             compress_streams=True,

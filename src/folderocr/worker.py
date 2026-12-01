@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+from contextlib import closing
 import json
 import os
 import shutil
@@ -76,7 +78,18 @@ def archive_job(db, paths, job_id, work):
     cleanup_work(work)
 
 
+def cleanup_compression(work):
+    for path in work.glob("compression-*"):
+        if (
+            path.is_dir()
+            and not path.is_symlink()
+            and path.resolve().parent == work.resolve()
+        ):
+            shutil.rmtree(path)
+
+
 def cleanup_work(work):
+    cleanup_compression(work)
     for path in work.iterdir():
         if path.is_file() and (
             path.suffix == ".pdf" or path.name.startswith("source.")
@@ -131,14 +144,18 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
         if target.exists():
             raise FileExistsError(f"Reserved destination already exists: {target}")
 
-    stamp = {"version": 1, "input": sha256(cleaned), "profile": profile.model_dump()}
+    stamp = {"version": 2, "input": sha256(cleaned), "profile": profile.model_dump()}
     receipt = work / "preflight.json"
-    if receipt.exists() and json.loads(receipt.read_text(encoding="utf-8")) == stamp:
-        return
+    converted = work / "preflight-output.pdf"
+    if receipt.exists() and converted.exists():
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        if saved.get("stamp") == stamp and saved.get("pdf_sha256") == sha256(converted):
+            return saved
     started = time.perf_counter()
     update(stage="Preflight: checking image structures")
     validate_image_processing(cleaned, profile)
     draft, converted = work / "preflight-draft.pdf", work / "preflight-output.pdf"
+    angles = []
     try:
         with fitz.open(cleaned) as doc, fitz.open() as merged:
             update(total_pages=len(doc))
@@ -157,6 +174,7 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
                         existing if profile.existing_text != "rebuild" else (),
                     )
                     del image
+                    angles.append(angle)
                     record = {"deskew_angle": angle, "added_lines": []}
                     with output_page(doc, index, record, profile) as part:
                         merged.insert_pdf(part)
@@ -187,16 +205,35 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
             merged.save(draft, garbage=4, deflate=False)
         _cancel(db, job["id"])
         update(stage="Preflight: testing output compression")
-        optimize_images(draft, converted, profile)
+        compression_started = time.perf_counter()
+        optimize_images(
+            draft,
+            converted,
+            profile,
+            workers=job["resources"].get("compression_workers", 1),
+            data=paths.data,
+            job_id=job["id"],
+            check=lambda: _cancel(db, job["id"]),
+            progress=lambda done, total: update(
+                stage=f"Preflight: compressed image {done}/{total}",
+                compressed_images=done,
+                total_images=total,
+            ),
+        )
+        compression_seconds = time.perf_counter() - compression_started
         with fitz.open(converted) as checked:
             for page in checked:
                 _cancel(db, job["id"])
                 page.get_pixmap(dpi=36, alpha=False)
-        atomic_json(receipt, stamp)
-        update(preflight_seconds=time.perf_counter() - started)
+        saved = {"stamp": stamp, "pdf_sha256": sha256(converted), "angles": angles}
+        atomic_json(receipt, saved)
+        update(
+            preflight_seconds=time.perf_counter() - started,
+            compression_seconds=compression_seconds,
+        )
+        return saved
     finally:
         draft.unlink(missing_ok=True)
-        converted.unlink(missing_ok=True)
 
 
 def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
@@ -207,7 +244,9 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     validate_job_paths(job, paths)
     profile, resources = (
         Profile.model_validate(job["profile"]),
-        Resources.model_validate(job["resources"]),
+        Resources.model_validate(
+            {"ocr_workers": 1, "compression_workers": 1, **job["resources"]}
+        ),
     )
     # Apply numerical library limits before importing the PDF/OCR stack.
     for name in (
@@ -218,21 +257,13 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     ):
         os.environ[name] = str(resources.cpu_threads)
     import pymupdf as fitz
-    from .engine import Engine
-    from .gpu import GPUClient
-    from .pdf import (
-        affine,
-        image_hashes,
-        native_lines,
-        optimize_images,
-        output_page,
-        prepare_pdf,
-        raster_for_ocr,
-        rotation_transform,
-    )
+    from .pdf import add_text, image_hashes, prepare_pdf
+    from .pages import PageProcessor, initialize, process
+    from .parallel import bounded_map
 
     work = paths.work / job_id
     work.mkdir(parents=True, exist_ok=True)
+    cleanup_compression(work)
     started = time.perf_counter()
     previous_elapsed = float(job.get("elapsed", 0))
 
@@ -319,141 +350,109 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             or sha256(cleaned) != meta["cleaned_hash"]
         ):
             raise IOError("Prepared input checkpoint failed integrity verification")
-    preflight_job(db, paths, job, cleaned, profile, work, update)
-    doc = fitz.open(cleaned)
-    update(state="processing", stage="Preparing page processing", total_pages=len(doc))
-    records, warnings = [], list(job["warnings"])
-    engine = None
+    prepared_output = preflight_job(db, paths, job, cleaned, profile, work, update)
+    base_hash = prepared_output["pdf_sha256"]
+    doc = fitz.open(work / "preflight-output.pdf")
+    total = len(doc)
+    update(state="processing", stage="Preparing OCR workers", total_pages=total)
+    records, warnings, pending = {}, list(job["warnings"]), []
+    processor = None
+    ocr_started = time.perf_counter()
+
+    def checkpoint_digest(record):
+        return hashlib.sha256(
+            json.dumps(
+                {
+                    key: value
+                    for key, value in record.items()
+                    if key != "checkpoint_sha256"
+                },
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+
+    def progress(record):
+        records[record["page"]] = record
+        warnings.extend(record.get("warnings", []))
+        ordered = sorted(records)
+        update(
+            page=record["page"],
+            completed_pages=len(records),
+            completed_page_numbers=ordered,
+            warnings=list(dict.fromkeys(warnings)),
+            ocr_seconds=sum(r["ocr_seconds"] for r in records.values()),
+            model_initialization_seconds=sum(
+                r.get("model_initialization_seconds", 0) for r in records.values()
+            ),
+            runtime=record["device"],
+            stage=f"OCR: {len(records)}/{total} pages complete ({resources.ocr_workers} workers)",
+        )
+
     try:
-        for index, page in enumerate(doc):
-            _cancel(db, job_id)
-            number = index + 1
-            checkpoint, page_pdf = (
-                work / f"page-{number:06}.json",
-                work / f"page-{number:06}.pdf",
+        for number, angle in enumerate(prepared_output["angles"], 1):
+            checkpoint = work / f"page-{number:06}.json"
+            record = None
+            if checkpoint.exists():
+                try:
+                    saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+                    if saved.get("base_sha256") == base_hash and saved.get(
+                        "checkpoint_sha256"
+                    ) == checkpoint_digest(saved):
+                        record = saved
+                except (ValueError, KeyError):
+                    pass
+            if record is not None:
+                progress(record)
+            else:
+                pending.append((number, angle))
+        if pending:
+            args = (
+                cleaned,
+                profile.model_dump(),
+                resources.model_dump(),
+                paths,
+                device,
+                engine_factory,
+                job_id,
             )
-            if checkpoint.exists() and page_pdf.exists():
-                record = json.loads(checkpoint.read_text(encoding="utf-8"))
-                if sha256(page_pdf) == record["pdf_sha256"]:
-                    records.append(record)
-                    update(
-                        page=number,
-                        completed_pages=number,
-                        stage=f"Recovered page {number}/{len(doc)}",
-                    )
-                    continue
-            update(page=number, stage=f"OCR page {number}/{len(doc)}")
-            timer = time.perf_counter()
-            page.remove_rotation()
-            existing = native_lines(page, include_hidden=True)
-            retained = [line for line in existing if line["origin"] == "existing_ocr"]
-            if retained and profile.existing_text == "replace":
-                warnings.append(
-                    f"Page {number}: retained interleaved hidden text to preserve native text positioning"
+            worker_count = min(resources.ocr_workers, len(pending))
+            if worker_count == 1:
+                processor = PageProcessor(*args)
+                results = bounded_map(
+                    processor.process, pending, check=lambda: _cancel(db, job_id)
                 )
-            skip = profile.existing_text == "skip" and bool(page.get_text().strip())
-            # Native-only digital pages already have their text. Mixed pages
-            # mask existing text only in the OCR working image.
-            if (
-                profile.existing_text != "rebuild"
-                and existing
-                and not page.get_images()
-            ):
-                skip = True
-            if profile.existing_text == "rebuild":
-                existing = []
-            ocr_lines, ocr_seconds, render_seconds, angle = [], 0.0, 0.0, 0.0
-            metadata = {"device": "not-needed", "models": {}}
-            if not skip:
-                begin = time.perf_counter()
-                image, inverse, angle = raster_for_ocr(page, profile, existing)
-                render_seconds = time.perf_counter() - begin
-                if engine is None:
-                    update(stage="Loading models and running device self-test")
-                    begin = time.perf_counter()
-                    engine = (
-                        engine_factory(profile, resources, paths.models, device)
-                        if engine_factory
-                        else (
-                            GPUClient(profile, resources, paths)
-                            if device == "gpu"
-                            else Engine(profile, resources, paths.models, "cpu")
-                        )
-                    )
-                    update(
-                        model_initialization_seconds=time.perf_counter() - begin,
-                        runtime=engine.metadata,
-                        stage=f"OCR page {number}/{len(doc)}",
-                    )
-                begin = time.perf_counter()
-                ocr_lines = engine.recognize(image)
-                ocr_seconds = time.perf_counter() - begin
-                del image
-                metadata = engine.metadata
-                for line in ocr_lines:
-                    line["quad"] = affine(line["quad"], inverse)
-            elif profile.deskew != "off":
-                image, inverse, angle = raster_for_ocr(page, profile, ())
-                del image
-            if not existing and not ocr_lines:
-                warnings.append(f"Page {number}: no text recognized")
-            matrix, size = rotation_transform(
-                page.rect.width,
-                page.rect.height,
-                angle if profile.deskew == "output" else 0,
-            )
-            lines = existing + ocr_lines
-            for line in lines:
-                line["source_quad"] = line["quad"]
-                line["quad"] = affine(line["quad"], matrix)
-            record = {
-                "page": number,
-                "source_size_pt": [page.rect.width, page.rect.height],
-                "size_pt": list(size),
-                "deskew_angle": angle,
-                "source_to_output": matrix.tolist(),
-                "lines": lines,
-                "added_lines": ocr_lines,
-                "ocr_seconds": ocr_seconds,
-                "render_seconds": render_seconds,
-                "device": metadata,
-                "skipped_existing_text": skip,
-                "line_count": len(lines),
-                "characters": sum(len(line["text"]) for line in lines),
-            }
-            completed = output_page(doc, index, record, profile)
-            temporary = page_pdf.with_name(page_pdf.stem + ".tmp.pdf")
-            completed.subset_fonts()
-            completed.save(temporary, garbage=4, deflate=False)
-            completed.close()
-            os.replace(temporary, page_pdf)
-            record["pdf_sha256"] = sha256(page_pdf)
-            record["processing_seconds"] = time.perf_counter() - timer
-            atomic_json(checkpoint, record)
-            records.append(record)
-            update(
-                completed_pages=number,
-                warnings=list(dict.fromkeys(warnings)),
-                ocr_seconds=sum(p["ocr_seconds"] for p in records),
-                stage=f"Finished page {number}/{len(doc)}",
-            )
+            else:
+                results = bounded_map(
+                    process,
+                    pending,
+                    worker_count,
+                    initializer=initialize,
+                    initargs=args,
+                    check=lambda: _cancel(db, job_id),
+                )
+            with closing(results):
+                for record in results:
+                    _cancel(db, job_id)
+                    record["base_sha256"] = base_hash
+                    record["checkpoint_sha256"] = checkpoint_digest(record)
+                    atomic_json(work / f"page-{record['page']:06}.json", record)
+                    progress(record)
+        update(ocr_wall_seconds=time.perf_counter() - ocr_started)
+        records = [records[number] for number in range(1, total + 1)]
         _cancel(db, job_id)
-        update(state="verifying", stage="Assembling and optimizing PDF")
-        assembled = work / "assembled.pdf"
-        merged = fitz.open()
-        for index in range(len(doc)):
-            with fitz.open(work / f"page-{index + 1:06}.pdf") as part:
-                merged.insert_pdf(part)
-        with fitz.open(work / "normalized.pdf") as raw:
-            merged.set_metadata(raw.metadata)
+        update(state="verifying", stage="Adding OCR to verified compressed PDF")
+        for index, record in enumerate(records):
+            _cancel(db, job_id)
+            add_text(doc[index], record["added_lines"])
+        doc.subset_fonts()
+        with fitz.open(work / "normalized.pdf") as original:
+            doc.set_metadata(original.metadata)
             try:
-                merged.set_toc(raw.get_toc(simple=False))
+                doc.set_toc(original.get_toc(simple=False))
             except Exception:
                 warnings.append("Original table of contents could not be transferred")
-        merged.save(assembled, garbage=4, deflate=False)
-        merged.close()
         ready = work / "ready.pdf"
-        optimize_images(assembled, ready, profile)
+        doc.save(ready, garbage=4, deflate=False)
         _cancel(db, job_id)
         update(stage="Verifying PDF integrity and text layer")
         with fitz.open(ready) as final:
@@ -490,6 +489,9 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             "warnings": list(dict.fromkeys(warnings)),
             "timing": {
                 "ocr_seconds": sum(p["ocr_seconds"] for p in records),
+                "ocr_wall_seconds": job.get("ocr_wall_seconds", 0),
+                "compression_seconds": job.get("compression_seconds", 0),
+                "preflight_seconds": job.get("preflight_seconds", 0),
                 "processing_seconds": previous_elapsed + time.perf_counter() - started,
             },
         }
@@ -536,8 +538,8 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         archive_job(db, paths, job_id, work)
         db.update(job_id, elapsed=previous_elapsed + time.perf_counter() - started)
     finally:
-        if engine is not None and hasattr(engine, "close"):
-            engine.close()
+        if processor is not None:
+            processor.close()
         doc.close()
         if db.get(job_id)["state"] == "completed":
             cleanup_work(work)
