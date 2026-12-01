@@ -68,6 +68,9 @@ label {
   gap: 0.25rem;
   margin: 0.5rem 0;
 }
+#file-override-label {
+  flex-direction: row;
+}
 input,
 select,
 button {
