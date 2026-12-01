@@ -80,6 +80,8 @@ def main():
                 page.locator("[name=cpu_threads]").fill("3")
                 assert page.locator("#file-override-label").is_hidden()
                 assert page.locator("#file-custom").is_visible()
+                page.locator('[data-file-field="save_text"]').uncheck()
+                page.locator('[data-file-field="save_json"]').uncheck()
                 original_rule = page.locator('#file-rules [data-rule="originals"]')
                 original_rule.locator('[data-file-field="destination"]').select_option(
                     "output"
@@ -92,6 +94,8 @@ def main():
                 )
                 page.get_by_role("button", name="Save settings", exact=True).click()
                 page.wait_for_selector('#notice:text("Settings saved.")')
+                assert not db.settings().files.ocr.save_text
+                assert not db.settings().files.ocr.save_json
                 assert db.settings().resources.cpu_threads == 3
                 assert db.settings().files.originals.filename == "source_{date}_{name}"
                 assert (
@@ -124,6 +128,8 @@ def main():
                 )
                 page.locator("#file-override").check()
                 assert page.locator("#file-custom").is_visible()
+                assert not page.locator('[data-file-field="save_text"]').is_checked()
+                page.locator('[data-file-field="save_text"]').check()
                 assert original_rule.locator(
                     '[data-file-field="filename"]'
                 ).is_enabled()

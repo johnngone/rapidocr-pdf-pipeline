@@ -548,6 +548,24 @@ function renderFileRules(value, override) {
       label.append(input);
       fields.append(label);
     }
+    if (key === "ocr") {
+      for (const [field, title] of [
+        ["save_text", "Save text (.txt)"],
+        ["save_json", "Save coordinates and metadata (.json)"],
+      ]) {
+        const label = el("label", title),
+          input = el("input");
+        label.className = "sidecar-option";
+        label.title =
+          "Write this sidecar beside the searchable PDF. Disabling it does not affect PDF search or dashboard review.";
+        input.type = "checkbox";
+        input.dataset.fileField = field;
+        input.checked = effective[field] ?? true;
+        input.disabled = override && !toggle.checked;
+        label.prepend(input);
+        fields.append(label);
+      }
+    }
     group.append(fields);
     target.append(group);
   }
@@ -562,7 +580,7 @@ function renderFileRules(value, override) {
       group.dataset.inherited = String(!toggle.checked);
       for (const input of group.querySelectorAll("[data-file-field]")) {
         if (!toggle.checked)
-          input.value =
+          input[input.type === "checkbox" ? "checked" : "value"] =
             state.settings.files[group.dataset.rule][input.dataset.fileField];
         input.disabled = !toggle.checked;
       }
@@ -581,7 +599,7 @@ function readFileRules(override) {
         : Object.fromEntries(
             Array.from(group.querySelectorAll("[data-file-field]"), (input) => [
               input.dataset.fileField,
-              input.value,
+              input.type === "checkbox" ? input.checked : input.value,
             ]),
           );
   }
@@ -719,6 +737,7 @@ function renderJobs(jobs) {
         json: "Coordinates",
         original: "Original",
       })) {
+        if (kind !== "original" && !j.outputs?.[kind]) continue;
         let a = el("a", label);
         a.href = `/api/jobs/${j.id}/download/${kind}`;
         actions.append(a);
@@ -757,7 +776,7 @@ async function refresh() {
         for (const group of $("#file-rules").children) {
           if (group.dataset.inherited !== "true") continue;
           for (const input of group.querySelectorAll("[data-file-field]"))
-            input.value =
+            input[input.type === "checkbox" ? "checked" : "value"] =
               state.settings.files[group.dataset.rule][input.dataset.fileField];
         }
         queueNamingPreview();

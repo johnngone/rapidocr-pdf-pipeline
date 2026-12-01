@@ -68,7 +68,8 @@ label {
   gap: 0.25rem;
   margin: 0.5rem 0;
 }
-#file-override-label {
+#file-override-label,
+.sidecar-option {
   flex-direction: row;
 }
 input,

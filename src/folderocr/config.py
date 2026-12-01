@@ -24,8 +24,13 @@ class FileRule(StrictModel):
         return validate_template(value, folder=info.field_name == "subfolder")
 
 
+class OcrFileRule(FileRule):
+    save_text: bool = True
+    save_json: bool = True
+
+
 class FileRules(StrictModel):
-    ocr: FileRule = Field(default_factory=FileRule)
+    ocr: OcrFileRule = Field(default_factory=OcrFileRule)
     originals: FileRule = Field(
         default_factory=lambda: FileRule(
             destination="originals", filename="{name}.original"
@@ -34,7 +39,7 @@ class FileRules(StrictModel):
 
 
 class FileOverrides(StrictModel):
-    ocr: FileRule | None = None
+    ocr: OcrFileRule | None = None
     originals: FileRule | None = None
 
 

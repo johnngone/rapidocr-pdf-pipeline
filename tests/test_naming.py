@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from conftest import FakeEngine, make_pdf
-from folderocr.config import FileRule, FileRules, Profile
+from folderocr.config import FileRule, FileRules, OcrFileRule, Profile
 from folderocr.db import Database
 from folderocr.files import fingerprint, sha256
 from folderocr.naming import context_for, destinations, render, validate_job_paths
@@ -161,7 +161,7 @@ def test_routing_snapshot_finalize_and_reprocess(paths, db, monkeypatch):
 
 def test_cross_role_concurrent_reservations(paths, db):
     settings = db.settings()
-    settings.files.ocr = FileRule(destination="originals", filename="fixed")
+    settings.files.ocr = OcrFileRule(destination="originals", filename="fixed")
     settings.files.originals = FileRule(destination="output", filename="source_{name}")
     db.save_settings(settings)
     jobs = []
@@ -176,7 +176,7 @@ def test_cross_role_concurrent_reservations(paths, db):
         )
     assert len({job["outputs"]["pdf"] for job in results}) == 2
     # An original from another job must also avoid the reserved PDF path.
-    settings.files.ocr = FileRule(destination="output", filename="third")
+    settings.files.ocr = OcrFileRule(destination="output", filename="third")
     settings.files.originals = FileRule(destination="originals", filename="fixed")
     db.save_settings(settings)
     src = make_pdf(paths.input / "third.pdf")
@@ -311,3 +311,31 @@ def test_only_selected_mounts_need_free_space(paths, db, monkeypatch):
     )
     process_job(job["id"], paths, engine_factory=FakeEngine)
     assert db.get(job["id"])["state"] == "completed"
+
+
+@pytest.mark.parametrize(
+    "save_text,save_json", [(True, True), (True, False), (False, True), (False, False)]
+)
+def test_optional_sidecars(paths, save_text, save_json):
+    db = Database(paths.data / "state.sqlite3")
+    settings = db.settings()
+    settings.files.ocr.save_text = save_text
+    settings.files.ocr.save_json = save_json
+    db.save_settings(settings)
+    source = make_pdf(paths.input / "document.pdf")
+    job = db.enqueue(source, source.name, fingerprint(source))
+    # Later settings changes cannot change this queued job's artifacts.
+    settings.files.ocr.save_text = not save_text
+    settings.files.ocr.save_json = not save_json
+    db.save_settings(settings)
+    process_job(job["id"], paths, engine_factory=FakeEngine)
+    completed = db.get(job["id"])
+    assert completed["state"] == "completed"
+    assert set(completed["outputs"]) == {"pdf"} | ({"text"} if save_text else set()) | (
+        {"json"} if save_json else set()
+    )
+    assert (paths.output / "document.txt").exists() == save_text
+    assert (paths.output / "document.json").exists() == save_json
+    with TestClient(create_app(paths, background=False)) as client:
+        response = client.get(f"/api/jobs/{job['id']}/pages/1")
+        assert response.status_code == 200

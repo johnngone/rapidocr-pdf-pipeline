@@ -135,6 +135,11 @@ def destinations(
                 "json": ".json",
             }
         )
+        if kind == "ocr":
+            if not rule.get("save_text", True):
+                extensions.pop("text")
+            if not rule.get("save_json", True):
+                extensions.pop("json")
         for artifact, ext in extensions.items():
             if len((name + ext).encode("utf-8")) > 255:
                 raise ValueError("Generated filename exceeds 255 UTF-8 bytes")
