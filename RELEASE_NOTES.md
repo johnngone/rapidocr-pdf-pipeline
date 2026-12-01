@@ -1,5 +1,3 @@
-File Management now groups naming and destination controls in a single box. On Home, check Override global settings to customize OCR outputs and originals; otherwise both inherit global rules. Existing partial overrides remain compatible.
+Fix UTF-8 encoding in the header separator and deskew documentation. This corrects the browser acceptance failure that blocked v0.4.0 publishing. Includes the File Management layout and override controls from v0.4.0.
 
-Template help now contains the sample path and naming preview at its top. Global rules remain directly editable in Settings. Desktop and mobile browser acceptance checks passed.
-
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.4.0` after publishing completes. The attached Compose file and Unraid template use this version.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.4.1` after publishing completes.
