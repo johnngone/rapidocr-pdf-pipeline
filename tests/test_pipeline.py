@@ -399,3 +399,89 @@ def test_real_ocr(paths, db):
     assert j["state"] == "completed"
     report = json.loads(Path(j["outputs"]["json"]).read_text())
     assert any("RAILWAY" in line["text"] for line in report["pages"][0]["lines"])
+
+
+def test_masked_image_rejected_before_ocr(paths, db):
+    import io
+
+    image = Image.new("RGBA", (100, 100), (100, 50, 20, 128))
+    stream = io.BytesIO()
+    image.save(stream, format="PNG")
+    source = paths.input / "masked.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_image(page.rect, stream=stream.getvalue())
+        doc.save(source)
+    profile = Profile(name="Custom", image_mode="custom", color="palette64")
+    db.save_profile("custom", profile)
+    job = db.enqueue(source, source.name, fingerprint(source), "custom")
+
+    class UnexpectedEngine:
+        def __init__(self, *args):
+            raise AssertionError(
+                "Image compatibility must be checked before model initialization"
+            )
+
+    with pytest.raises(ValueError, match="transparency/masking"):
+        process_job(job["id"], paths, engine_factory=UnexpectedEngine)
+    assert db.get(job["id"])["completed_pages"] == 0
+    assert source.exists()
+    assert not list(paths.output.iterdir())
+    from folderocr.pdf import validate_image_processing
+
+    validate_image_processing(source, Profile(name="Preserve"))
+    validate_image_processing(
+        source, Profile(name="Rebuild", image_mode="custom", existing_text="rebuild")
+    )
+
+
+@pytest.mark.parametrize("failure", ["last_page_render", "compression", "font"])
+def test_preflight_failures_do_not_start_ocr(paths, db, monkeypatch, failure):
+    import folderocr.pdf as pdf
+
+    job = enqueue(paths, db, image=True, pages=2)
+    calls = FakeEngine.calls
+    if failure == "last_page_render":
+        original = pdf.raster_for_ocr
+
+        def render(page, *args):
+            if page.number == 1:
+                raise ValueError("unreadable page")
+            return original(page, *args)
+
+        monkeypatch.setattr(pdf, "raster_for_ocr", render)
+    else:
+
+        def fail(*args):
+            raise ValueError("unsupported output")
+
+        monkeypatch.setattr(
+            pdf, "optimize_images" if failure == "compression" else "fonts", fail
+        )
+    with pytest.raises(ValueError):
+        process_job(job["id"], paths, engine_factory=FakeEngine)
+    assert FakeEngine.calls == calls
+    assert db.get(job["id"])["completed_pages"] == 0
+    assert Path(job["source"]).exists()
+    assert not list(paths.output.iterdir())
+    assert not list(paths.work.glob("*/preflight-*.pdf"))
+
+
+def test_preflight_destination_failure_before_ocr(paths, db, monkeypatch):
+    import folderocr.worker as worker
+
+    job = enqueue(paths, db, image=True)
+    calls = FakeEngine.calls
+    original = worker.publish
+
+    def refuse(source, target):
+        if target.name.startswith(".ocr-preflight-"):
+            raise PermissionError("Destination does not support publishing")
+        return original(source, target)
+
+    monkeypatch.setattr(worker, "publish", refuse)
+    with pytest.raises(PermissionError):
+        process_job(job["id"], paths, engine_factory=FakeEngine)
+    assert FakeEngine.calls == calls
+    assert Path(job["source"]).exists()
+    assert not list(paths.output.rglob(".ocr-preflight-*"))

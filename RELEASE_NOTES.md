@@ -1,7 +1,7 @@
-Add independent Save text (.txt) and Save coordinates and metadata (.json) checkboxes under File Management > OCR outputs. Both are enabled by default, with global settings and profile overrides. Choices are frozen when queued.
+Run preflight before OCR to catch predictable document and output failures early. Checks cover image masks and inline images, every page at OCR resolution, deskew/output geometry, Latin and Unicode fonts, actual image conversion/compression, available disk space, and destination writes and atomic publication. Successful preflight is checkpointed for retries; destination checks run again. This adds an upfront validation pass. Runtime failures can still occur and final output verification remains enabled.
 
-Disabling sidecars produces only the selected output files; searchable PDFs and dashboard review continue to work using internal page checkpoints under the data folder.
+Also includes header notifications, consistent File Management headings in Settings, simplified History navigation, and continuous document review with pages loaded on scroll.
 
-Also keeps the Override global settings label beside its checkbox.
+Validation: 78 tests passed, one platform-dependent symlink test skipped on Windows; desktop/mobile browser acceptance passed for the UI changes.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.4.2` after publishing completes.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.4.3` after publishing completes.

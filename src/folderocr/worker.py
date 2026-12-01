@@ -87,6 +87,118 @@ def cleanup_work(work):
                 pass  # A live PDF handle on Windows is retried after close.
 
 
+def preflight_job(db, paths, job, cleaned, profile, work, update):
+    """Exercise input rendering and output conversion without invoking OCR."""
+    import tempfile
+    import pymupdf as fitz
+    from .pdf import (
+        add_text,
+        native_lines,
+        optimize_images,
+        output_page,
+        raster_for_ocr,
+        validate_image_processing,
+    )
+
+    update(stage="Preflight: checking destinations")
+    validate_job_paths(job, paths)
+    targets = [Path(value) for value in job["outputs"].values()]
+    if not job["reprocess"]:
+        targets.append(Path(job["archive"]))
+    parents = {path.parent for path in targets}
+    if not job["reprocess"]:
+        parents.add(Path(job["source"]).parent)
+    required = max(job["minimum_free_mb"] * 1024 * 1024, job["source_bytes"] * 4)
+    for parent in parents | {paths.data}:
+        parent.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(parent).free < required:
+            raise OSError(
+                f"Insufficient free space in {parent}; need at least {required // 1048576} MiB"
+            )
+        descriptor, name = tempfile.mkstemp(prefix=".ocr-preflight-", dir=parent)
+        probe = Path(name)
+        published = probe.with_name(probe.name + ".published")
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(b"preflight")
+                stream.flush()
+                os.fsync(stream.fileno())
+            publish(probe, published)
+        finally:
+            probe.unlink(missing_ok=True)
+            published.unlink(missing_ok=True)
+    for target in targets:
+        if target.exists():
+            raise FileExistsError(f"Reserved destination already exists: {target}")
+
+    stamp = {"version": 1, "input": sha256(cleaned), "profile": profile.model_dump()}
+    receipt = work / "preflight.json"
+    if receipt.exists() and json.loads(receipt.read_text(encoding="utf-8")) == stamp:
+        return
+    started = time.perf_counter()
+    update(stage="Preflight: checking image structures")
+    validate_image_processing(cleaned, profile)
+    draft, converted = work / "preflight-draft.pdf", work / "preflight-output.pdf"
+    try:
+        with fitz.open(cleaned) as doc, fitz.open() as merged:
+            update(total_pages=len(doc))
+            for index, page in enumerate(doc):
+                _cancel(db, job["id"])
+                update(
+                    stage=f"Preflight page {index + 1}/{len(doc)}",
+                    preflight_page=index + 1,
+                )
+                try:
+                    page.remove_rotation()
+                    existing = native_lines(page, include_hidden=True)
+                    image, _, angle = raster_for_ocr(
+                        page,
+                        profile,
+                        existing if profile.existing_text != "rebuild" else (),
+                    )
+                    del image
+                    record = {"deskew_angle": angle, "added_lines": []}
+                    with output_page(doc, index, record, profile) as part:
+                        merged.insert_pdf(part)
+                except Exception as error:
+                    raise ValueError(f"Preflight page {index + 1}: {error}") from error
+            # Test both text-layer fonts without adding test text to the document.
+            with fitz.open() as font_test:
+                page = font_test.new_page()
+                add_text(
+                    page,
+                    [
+                        {
+                            "text": "Test",
+                            "quad": [[10, 10], [100, 10], [100, 30], [10, 30]],
+                        }
+                    ],
+                )
+                add_text(
+                    page,
+                    [
+                        {
+                            "text": "\u6f22",
+                            "quad": [[10, 40], [40, 40], [40, 60], [10, 60]],
+                        }
+                    ],
+                )
+                font_test.tobytes()
+            merged.save(draft, garbage=4, deflate=False)
+        _cancel(db, job["id"])
+        update(stage="Preflight: testing output compression")
+        optimize_images(draft, converted, profile)
+        with fitz.open(converted) as checked:
+            for page in checked:
+                _cancel(db, job["id"])
+                page.get_pixmap(dpi=36, alpha=False)
+        atomic_json(receipt, stamp)
+        update(preflight_seconds=time.perf_counter() - started)
+    finally:
+        draft.unlink(missing_ok=True)
+        converted.unlink(missing_ok=True)
+
+
 def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     db = Database(paths.data / "state.sqlite3")
     job = db.get(job_id)
@@ -207,6 +319,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             or sha256(cleaned) != meta["cleaned_hash"]
         ):
             raise IOError("Prepared input checkpoint failed integrity verification")
+    preflight_job(db, paths, job, cleaned, profile, work, update)
     doc = fitz.open(cleaned)
     update(state="processing", stage="Preparing page processing", total_pages=len(doc))
     records, warnings = [], list(job["warnings"])

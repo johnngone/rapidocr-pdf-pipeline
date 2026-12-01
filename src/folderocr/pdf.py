@@ -385,36 +385,63 @@ def _replace_image(pdf, obj, image, profile):
     )
 
 
+def _image_scales(source, profile):
+    scales = {}
+    with fitz.open(source) as doc:
+        for page in doc:
+            for info in page.get_image_info(xrefs=True):
+                if info["xref"] == 0:
+                    raise ValueError(
+                        "Custom processing of inline PDF images is unsupported. Use Preserve images or explicit Rebuild pages"
+                    )
+                if not profile.output_dpi:
+                    continue
+                a, b, c, d, _, _ = info["transform"]
+                scale = min(
+                    1.0,
+                    max(
+                        profile.output_dpi * math.hypot(a, b) / (72 * info["width"]),
+                        profile.output_dpi * math.hypot(c, d) / (72 * info["height"]),
+                    ),
+                )
+                scales[info["xref"]] = max(scales.get(info["xref"], 0), scale)
+    return scales
+
+
+def _check_image(obj, scale):
+    if obj.get("/ImageMask", False):
+        if scale < 0.999:
+            raise ValueError(
+                "Downsampling a stencil image mask is unsupported; preserve resolution or use explicit Rebuild pages"
+            )
+        return False
+    if "/SMask" in obj or "/Mask" in obj:
+        raise ValueError(
+            "This image uses transparency/masking. Use Preserve images or explicit Rebuild pages for this document"
+        )
+    return True
+
+
+def validate_image_processing(source, profile):
+    if profile.image_mode != "custom" or profile.existing_text == "rebuild":
+        return
+    scales = _image_scales(source, profile)
+    with pikepdf.open(source) as pdf:
+        for obj in pdf.objects:
+            if (
+                isinstance(obj, pikepdf.Stream)
+                and obj.get("/Subtype") == pikepdf.Name.Image
+            ):
+                _check_image(obj, scales.get(obj.objgen[0], 1.0))
+
+
 def optimize_images(source: Path, destination: Path, profile: Profile):
     if profile.image_mode == "preserve":
         import shutil
 
         shutil.copyfile(source, destination)
         return
-    scales = {}
-    if profile.image_mode == "custom":
-        with fitz.open(source) as doc:
-            for page in doc:
-                for info in page.get_image_info(xrefs=True):
-                    if info["xref"] == 0:
-                        raise ValueError(
-                            "Custom processing of inline PDF images is unsupported. Use Preserve images or explicit Rebuild pages"
-                        )
-                    if not profile.output_dpi:
-                        continue
-                    a, b, c, d, _, _ = info["transform"]
-                    scale = min(
-                        1.0,
-                        max(
-                            profile.output_dpi
-                            * math.hypot(a, b)
-                            / (72 * info["width"]),
-                            profile.output_dpi
-                            * math.hypot(c, d)
-                            / (72 * info["height"]),
-                        ),
-                    )
-                    scales[info["xref"]] = max(scales.get(info["xref"], 0), scale)
+    scales = _image_scales(source, profile) if profile.image_mode == "custom" else {}
     with pikepdf.open(source) as pdf:
         if profile.image_mode == "custom":
             for obj in pdf.objects:
@@ -424,16 +451,8 @@ def optimize_images(source: Path, destination: Path, profile: Profile):
                 ):
                     continue
                 scale = scales.get(obj.objgen[0], 1.0)
-                if obj.get("/ImageMask", False):
-                    if scale < 0.999:
-                        raise ValueError(
-                            "Downsampling a stencil image mask is unsupported; preserve resolution or use explicit Rebuild pages"
-                        )
+                if not _check_image(obj, scale):
                     continue
-                if "/SMask" in obj or "/Mask" in obj:
-                    raise ValueError(
-                        "This image uses transparency/masking. Use Preserve images or explicit Rebuild pages for this document"
-                    )
                 try:
                     image = pikepdf.PdfImage(obj).as_pil_image()
                     if scale < 0.999:
