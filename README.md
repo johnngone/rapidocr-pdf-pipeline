@@ -182,7 +182,9 @@ folder-ocr --root .runtime --models .models
 
 Run `python tools/pipeline_benchmark.py ISOLATED_ROOT SAMPLE.pdf [SAMPLE.pdf ...]` to compare worker/thread settings using copies of sample PDFs. Each document starts a fresh coordinator process, as in the live queue. It records end-to-end, preflight/compression and OCR wall times plus peak process-tree RSS. It does not change the supplied PDFs or the live app's settings. Benchmark output is private runtime data and should stay outside Git.
 
-CI caches checksum-verified model downloads and cancels superseded branch runs. Docker layers separate runtime requirements from application/version changes so cached dependencies and models can be reused. The first build after a layer-layout change populates the new cache.
+CI caches checksum-verified model downloads and uses the runner's installed Chrome for desktop/mobile checks. When a branch and matching release tag arrive together, the release workflow runs the full checks once. Superseded branch runs are cancelled.
+
+Docker builds CPU dependencies, GPU dependencies and models in independent stages. Application-only changes do not invalidate GPU/model layers. A release tests the image and publishes from the same builder, reusing its local cache. Dependency cache exports have a two-minute limit and cache-service errors do not fail a tested build. The first build after a layer-layout change populates the new cache; cold builds and registry uploads still depend on network speed.
 
 CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container build, and an offline CPU upload/OCR/archive smoke test. Physical GPU acceptance and external PDF viewer behavior still require target-machine testing. Tests do not establish recognition accuracy on every drawing or guarantee language-model retrieval quality.
 

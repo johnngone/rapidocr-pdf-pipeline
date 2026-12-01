@@ -168,12 +168,20 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
                 try:
                     page.remove_rotation()
                     existing = native_lines(page, include_hidden=True)
-                    image, _, angle = raster_for_ocr(
-                        page,
-                        profile,
-                        existing if profile.existing_text != "rebuild" else (),
-                    )
-                    del image
+                    angle = 0.0
+                    # Rebuilding already exercises the same RGB renderer at
+                    # OCR resolution. Avoid rendering those pixels twice.
+                    if not (
+                        profile.existing_text == "rebuild"
+                        and profile.deskew == "off"
+                        and (profile.output_dpi or profile.ocr_dpi) == profile.ocr_dpi
+                    ):
+                        image, _, angle = raster_for_ocr(
+                            page,
+                            profile,
+                            existing if profile.existing_text != "rebuild" else (),
+                        )
+                        del image
                     angles.append(angle)
                     record = {"deskew_angle": angle, "added_lines": []}
                     with output_page(doc, index, record, profile) as part:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import math
 import zlib
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -171,6 +172,7 @@ def raster_for_ocr(page, profile: Profile, mask_lines=()):
     return image, np.linalg.inv(scale), float(angle or 0)
 
 
+@lru_cache(maxsize=1)
 def fonts():
     path = Path(__file__).parent / "fonts/NotoSans-Regular.ttf"
     return (
@@ -180,6 +182,8 @@ def fonts():
 
 
 def add_text(page, lines, invisible=True):
+    if not lines:
+        return
     primary, fallback = fonts()
     inserted = set()
     for line in lines:

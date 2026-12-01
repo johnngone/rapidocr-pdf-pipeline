@@ -1,21 +1,34 @@
 # syntax=docker/dockerfile:1
-FROM python:3.12-slim-bookworm AS dependencies
+FROM python:3.12-slim-bookworm AS base
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 gosu tini && rm -rf /var/lib/apt/lists/*
+RUN groupadd -g 1000 app && useradd -u 1000 -g app -M -d /data app
 WORKDIR /app
+
+FROM base AS cpu
 COPY requirements/cpu.txt requirements/cpu.txt
 RUN python -m venv /opt/cpu && /opt/cpu/bin/pip install -r requirements/cpu.txt
 RUN /opt/cpu/bin/python -c "from PIL import features; assert features.check('jpg_2000'), 'JPEG2000 support required'"
+
+FROM base AS gpu
 COPY requirements/gpu.txt requirements/gpu.txt
 RUN python -m venv /opt/gpu && /opt/gpu/bin/pip install -r requirements/gpu.txt
+
+FROM base AS models
 COPY src/folderocr/models/manifest.json src/folderocr/models/manifest.json
 COPY tools/prepare_models.py tools/prepare_models.py
-RUN /opt/cpu/bin/python tools/prepare_models.py --destination /opt/models
+RUN python tools/prepare_models.py --destination /opt/models
+
+FROM cpu AS application
 COPY pyproject.toml LICENSE THIRD_PARTY_NOTICES.md ./
 COPY src/ src/
 RUN /opt/cpu/bin/pip install --no-deps .
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
-RUN chmod 755 /usr/local/bin/entrypoint && groupadd -g 1000 app && useradd -u 1000 -g app -M -d /data app
+RUN chmod 755 /usr/local/bin/entrypoint
+
+FROM application AS runtime
+COPY --link --from=gpu /opt/gpu /opt/gpu
+COPY --link --from=models /opt/models /opt/models
 ARG VERSION=0.5.0
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="RapidOCR PDF Pipeline" \

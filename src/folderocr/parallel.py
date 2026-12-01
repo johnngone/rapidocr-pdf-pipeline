@@ -2,6 +2,7 @@
 
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import contextmanager
+from functools import lru_cache
 import multiprocessing
 import os
 from pathlib import Path
@@ -57,15 +58,20 @@ def bounded_map(
         pool.shutdown(wait=True, cancel_futures=True)
 
 
+@lru_cache(maxsize=8)
+def _database(data):
+    from .db import Database
+
+    return Database(Path(data) / "state.sqlite3")
+
+
 @contextmanager
 def worker_slot(data, kind, limit, job_id):
     """OS locks release even on SIGKILL; use the lowest active job snapshot."""
     if data is None:
         yield
         return
-    from .db import Database
-
-    db = Database(Path(data) / "state.sqlite3")
+    db = _database(data)
     directory = Path(data) / "worker-slots"
     directory.mkdir(exist_ok=True)
     while True:
