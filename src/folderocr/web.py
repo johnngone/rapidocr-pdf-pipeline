@@ -120,9 +120,7 @@ def create_app(paths: Paths | None = None, background=True):
             name="index.html",
             context={
                 "view": view,
-                "nav_view": "review"
-                if view == "history" and request.query_params.get("review")
-                else view,
+                "nav_view": view,
             },
         )
 
@@ -132,7 +130,7 @@ def create_app(paths: Paths | None = None, background=True):
         return templates.TemplateResponse(
             request=request,
             name="review.html",
-            context={"job": job, "nav_view": "review"},
+            context={"job": job, "nav_view": "history"},
         )
 
     @app.get("/healthz")

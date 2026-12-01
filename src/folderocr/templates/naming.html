@@ -1,5 +1,5 @@
-<fieldset id="naming">
-  <legend>File Management</legend>
+{% if view == "settings" %}<section id="naming"><h2>File Management</h2>
+{% else %}<fieldset id="naming"><legend>File Management</legend>{% endif %}
   <label id="file-override-label" hidden><input id="file-override" type="checkbox">Override global settings</label>
   <div id="file-custom">
   <div id="file-rules"></div>
@@ -13,4 +13,4 @@
     <p>Names and rules are frozen when queued. Existing files receive a unique suffix; previews show names before that suffix. Originals are verified before removing the input. Reprocessing keeps the existing archive. Characters that cannot be used in portable names are replaced with underscores in input-name and profile tokens.</p>
   </details>
   </div>
-</fieldset>
+{% if view == "settings" %}</section>{% else %}</fieldset>{% endif %}

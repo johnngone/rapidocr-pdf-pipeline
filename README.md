@@ -52,7 +52,7 @@ Existing-text policies are replace invisible OCR, skip text-containing pages, or
 
 Deskew can affect only the OCR working image or the output page too. Automatic estimation is limited to +/-5 degrees; manual overrides support previews. Output deskew expands the canvas. OCR runs on original-quality input before output compression. Geometry, source/output quadrilaterals and affine transforms are recorded in PDF points, with a top-left origin.
 
-Review shows source and positioned text with page navigation, zoom, rotation, boxes and overlay. Mobile has a source/text toggle. A selected-page before/after preview applies a saved profile without queuing the document or moving its original. Compression preview sizes apply only to that page.
+Open Review from History to compare source and positioned text in continuous scrolling panes. Pages load as you scroll; the page field jumps directly to a page. Zoom, rotation, boxes and overlay apply across loaded pages. Mobile has a source/text toggle. A selected-page before/after preview applies a saved profile without queuing the document or moving its original. Compression preview sizes apply only to that page.
 
 ## File Management
 

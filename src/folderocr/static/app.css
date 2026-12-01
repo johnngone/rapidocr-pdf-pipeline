@@ -155,8 +155,18 @@ nav [aria-current="page"] {
 .job progress {
   width: 100%;
 }
-#notice:not(:empty) {
-  margin: 1rem 0;
+#notice:not(:empty)::after {
+  content: " \00b7";
+}
+.header-status {
+  flex-wrap: wrap;
+}
+.review-page {
+  border-bottom: 1px solid;
+}
+.review-page > p {
+  margin: 0;
+  padding: 0.25rem;
 }
 pre,
 .error {

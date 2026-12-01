@@ -94,6 +94,12 @@ def main():
                 )
                 page.get_by_role("button", name="Save settings", exact=True).click()
                 page.wait_for_selector('#notice:text("Settings saved.")')
+                assert page.locator("header #notice").count() == 1
+                assert (
+                    page.locator("section#naming > h2").inner_text()
+                    == "File Management"
+                )
+                assert page.locator("section#naming > legend").count() == 0
                 assert not db.settings().files.ocr.save_text
                 assert not db.settings().files.ocr.save_json
                 assert db.settings().resources.cpu_threads == 3
@@ -302,9 +308,9 @@ def main():
                     page.locator("header #version").get_attribute("href")
                     == "https://github.com/johnngone/rapidocr-pdf-pipeline"
                 )
-                assert page.locator(".header-status").inner_text().replace(
-                    "\n", " "
-                ).split() == ["Live", "·", f"v{__version__}"]
+                assert page.locator(".header-status").evaluate(
+                    "e => [...e.children].filter(n => n.id !== 'notice').map(n => n.textContent).join(' ')"
+                ).replace("\n", " ").split() == ["Live", "·", f"v{__version__}"]
                 assert page.locator(".home-layout > * > h2").all_text_contents() == [
                     "Upload",
                     "Profile",
@@ -361,18 +367,19 @@ def main():
                 )
                 page.goto(base + "/history?review=1")
                 assert (
-                    page.locator('nav [aria-current="page"]').inner_text()
-                    == "Document review"
+                    page.locator('nav [aria-current="page"]').inner_text() == "History"
                 )
                 page.goto(base + "/review/" + job["id"])
                 assert (
-                    page.locator('nav [aria-current="page"]').inner_text()
-                    == "Document review"
+                    page.locator('nav [aria-current="page"]').inner_text() == "History"
                 )
                 page.wait_for_selector("#text-pane text", state="attached")
                 page.locator("#boxes").check()
                 page.locator("#overlay").check()
-                page.locator("#next").click()
+                assert page.locator("#source-pane .review-page").count() == 2
+                page.locator("#source-pane").evaluate(
+                    "e => e.scrollTop = e.scrollHeight"
+                )
                 page.wait_for_function(
                     "document.querySelector('#page-text').textContent.includes('PAGE 2')"
                 )

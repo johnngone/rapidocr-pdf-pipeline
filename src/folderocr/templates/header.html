@@ -1,9 +1,9 @@
 <header>
   <strong class="app-name"><img src="/static/logo.svg?v=d7f1c74dd745" alt="" width="28" height="28">RapidOCR PDF Pipeline</strong>
   <nav aria-label="Main">
-    {% for name, href, label in [('home', '/', 'Home'), ('history', '/history', 'History'), ('review', '/history?review=1', 'Document review'), ('settings', '/settings', 'Settings')] %}
+    {% for name, href, label in [('home', '/', 'Home'), ('history', '/history', 'History'), ('settings', '/settings', 'Settings')] %}
     <a href="{{ href }}"{% if nav_view == name %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
-  <span class="header-status">{% if view is defined %}<span id="connection">Connecting...</span><span aria-hidden="true">·</span>{% endif %}<a id="version" href="https://github.com/johnngone/rapidocr-pdf-pipeline">v0.4.2</a></span>
+  <span class="header-status"><span id="notice" role="status"></span>{% if view is defined %}<span id="connection">Connecting...</span><span aria-hidden="true">·</span>{% endif %}<a id="version" href="https://github.com/johnngone/rapidocr-pdf-pipeline">v0.4.2</a></span>
 </header>

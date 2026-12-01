@@ -2,10 +2,11 @@ const $ = (s) => document.querySelector(s),
   id = document.body.dataset.job,
   ns = "http://www.w3.org/2000/svg";
 let job,
-  record,
   angle = 0,
   profiles,
-  loading = 0;
+  selected = 1;
+const records = new Map(),
+  pending = new Map();
 async function api(path, body) {
   let r = await fetch(
     path,
@@ -47,15 +48,15 @@ function canvas(size, pane) {
           : "";
   let g = svgEl("g", { transform: t });
   s.append(g);
+  pane.style.aspectRatio = "";
   pane.replaceChildren(s);
   return g;
 }
-function render() {
-  if (!record) return;
-  let src = canvas(record.source_size_pt, $("#source-pane")),
-    out = canvas(record.size_pt, $("#text-pane"));
+function render(record, number) {
+  let src = canvas(record.source_size_pt, $(`#source-page-${number}`)),
+    out = canvas(record.size_pt, $(`#text-page-${number}`));
   const image = {
-    href: `/api/jobs/${id}/pages/${$("#page").value}/source.png`,
+    href: `/api/jobs/${id}/pages/${number}/source.png`,
     width: record.source_size_pt[0],
     height: record.source_size_pt[1],
     preserveAspectRatio: "none",
@@ -119,23 +120,77 @@ function render() {
       );
     }
   }
-  $("#page-text").textContent = record.lines.map((l) => l.text).join("\n");
-  $("#page-info").textContent =
-    `${record.lines.length} lines · ${record.deskew_angle.toFixed(2)}° deskew`;
 }
-async function load() {
-  let token = ++loading;
-  let n = Math.max(1, Math.min(job.total_pages, Number($("#page").value) || 1));
-  $("#page").value = n;
-  try {
-    let r = await api(`/api/jobs/${id}/pages/${n}`);
-    if (token !== loading) return;
-    record = r;
-    $("#notice").textContent = "";
-    render();
-    for (const p of document.querySelectorAll(".pane")) p.scrollTop = 0;
-  } catch (e) {
-    $("#notice").textContent = e.message;
+function select(number) {
+  selected = number;
+  $("#page").value = number;
+  const record = records.get(number);
+  $("#page-text").textContent = record
+    ? record.lines.map((l) => l.text).join("\n")
+    : "";
+  $("#page-info").textContent = record
+    ? `Page ${number} \u00b7 ${record.lines.length} lines \u00b7 ${record.deskew_angle.toFixed(2)}\u00b0 deskew`
+    : `Page ${number}`;
+}
+function renderAll() {
+  for (const [number, record] of records) render(record, number);
+}
+async function loadPage(number) {
+  if (records.has(number)) return;
+  if (pending.has(number)) return pending.get(number);
+  const request = (async () => {
+    try {
+      const record = await api(`/api/jobs/${id}/pages/${number}`);
+      records.set(number, record);
+      render(record, number);
+      if (number === selected) select(number);
+    } catch (e) {
+      $("#notice").textContent = `Page ${number}: ${e.message}`;
+    }
+  })();
+  pending.set(number, request);
+  await request;
+  pending.delete(number);
+}
+async function jump() {
+  const number = Math.max(
+    1,
+    Math.min(job.completed_pages || 1, Number($("#page").value) || 1),
+  );
+  await loadPage(number);
+  for (const side of ["source", "text"]) {
+    const pane = $(`#${side}-pane`),
+      page = $(`#${side}-page-${number}`).parentElement;
+    pane.scrollTop +=
+      page.getBoundingClientRect().top - pane.getBoundingClientRect().top - 1;
+  }
+  select(number);
+}
+function continuousPages() {
+  for (const side of ["source", "text"]) {
+    const pane = $(`#${side}-pane`);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries)
+          if (entry.isIntersecting) loadPage(Number(entry.target.dataset.page));
+      },
+      { root: pane, rootMargin: "600px 0px" },
+    );
+    for (let number = 1; number <= job.completed_pages; number++) {
+      const page = document.createElement("div"),
+        title = document.createElement("p"),
+        content = document.createElement("div");
+      page.className = "review-page";
+      page.dataset.page = number;
+      title.textContent = `Page ${number}`;
+      content.id = `${side}-page-${number}`;
+      const size =
+        records.get(1)[side === "source" ? "source_size_pt" : "size_pt"];
+      content.style.aspectRatio = `${size[0]} / ${size[1]}`;
+      page.append(title, content);
+      pane.append(page);
+      observer.observe(page);
+    }
   }
 }
 async function boot() {
@@ -150,19 +205,11 @@ async function boot() {
     $("#preview-profile").append(o);
   }
   $("#preview-profile").value = job.profile_id;
-  $("#previous").onclick = () => {
-    $("#page").value = Number($("#page").value) - 1;
-    load();
-  };
-  $("#next").onclick = () => {
-    $("#page").value = Number($("#page").value) + 1;
-    load();
-  };
-  $("#page").onchange = load;
-  for (const s of ["zoom", "boxes", "overlay"]) $("#" + s).onchange = render;
+  $("#page").onchange = jump;
+  for (const s of ["zoom", "boxes", "overlay"]) $("#" + s).onchange = renderAll;
   $("#rotate").onclick = () => {
     angle = (angle + 90) % 360;
-    render();
+    renderAll();
   };
   let scrolling = false;
   for (const [from, to] of [
@@ -170,6 +217,14 @@ async function boot() {
     ["text-pane", "source-pane"],
   ])
     $("#" + from).onscroll = () => {
+      const pane = $("#" + from);
+      if (!pane.clientWidth) return;
+      const pages = Array.from(pane.children);
+      const top = pane.getBoundingClientRect().top;
+      const current = pages.find(
+        (p) => p.getBoundingClientRect().bottom > top + pane.clientHeight / 2,
+      );
+      if (current) select(Number(current.dataset.page));
       if (scrolling || !$("#sync").checked) return;
       scrolling = true;
       let a = $("#" + from),
@@ -186,9 +241,9 @@ async function boot() {
     b.onclick = () => {
       for (const p of document.querySelectorAll(".review-side"))
         p.classList.toggle("selected", p.id === b.dataset.pane);
-      render();
+      renderAll();
     };
-  window.addEventListener("resize", render);
+  window.addEventListener("resize", renderAll);
   $("#preview").onclick = async () => {
     let b = $("#preview");
     b.disabled = true;
@@ -227,6 +282,10 @@ async function boot() {
       b.disabled = false;
     }
   };
-  load();
+  if (!job.completed_pages) throw Error("No completed pages available yet.");
+  records.set(1, await api(`/api/jobs/${id}/pages/1`));
+  continuousPages();
+  renderAll();
+  select(1);
 }
 boot().catch((e) => ($("#notice").textContent = e.message));
