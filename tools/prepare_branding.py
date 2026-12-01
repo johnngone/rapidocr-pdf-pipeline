@@ -1,10 +1,12 @@
 """Regenerate public logo assets from the sanitized source SVG, entirely offline."""
 
 import base64
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
 
 from PIL import Image
@@ -39,10 +41,10 @@ def main():
             or not set(element.attrib) <= attrs
         ):
             raise ValueError("Source SVG contains unsupported elements or metadata")
-    # Preserve the source canvas; tighten runtime framing for small icon sizes.
-    svg.set("viewBox", "45 45 510 510")
+    # The source viewBox defines the approved framing and proportions.
     ET.indent(svg)
     content = ET.tostring(svg, encoding="unicode") + "\n"
+    version = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
     (target / "logo.svg").write_text(content, encoding="utf-8", newline="\n")
     with sync_playwright() as playwright:
         launch = {"headless": True}
@@ -52,8 +54,13 @@ def main():
         page = browser.new_page()
         png = page.evaluate(
             """async svg => {
+          const artwork = new DOMParser().parseFromString(svg, 'image/svg+xml');
+          artwork.documentElement.setAttribute('width', '1024');
+          artwork.documentElement.setAttribute('height', '1024');
           const image = new Image();
-          image.src = 'data:image/svg+xml;base64,' + btoa(svg);
+          image.src = 'data:image/svg+xml;base64,' + btoa(
+            new XMLSerializer().serializeToString(artwork)
+          );
           await image.decode();
           const canvas = document.createElement('canvas');
           canvas.width = canvas.height = 1024;
@@ -90,7 +97,7 @@ def main():
                 "theme_color": "#ffffff",
                 "icons": [
                     {
-                        "src": f"/static/icon-{size}.png",
+                        "src": f"/static/icon-{size}.png?v={version}",
                         "sizes": f"{size}x{size}",
                         "type": "image/png",
                     }
@@ -103,6 +110,15 @@ def main():
         encoding="utf-8",
         newline="\n",
     )
+    # Refresh browser caches whenever the source artwork changes.
+    for name in ("header.html", "icons.html"):
+        template = root / "src/folderocr/templates" / name
+        markup = re.sub(
+            r'(/static/(?:logo\.svg|favicon\.ico|favicon-\d+x\d+\.png|apple-touch-icon\.png|site\.webmanifest))(?:\?v=[a-f0-9]+)?',
+            lambda match: f"{match.group(1)}?v={version}",
+            template.read_text(encoding="utf-8"),
+        )
+        template.write_text(markup, encoding="utf-8", newline="\n")
     print("Generated logo, SVG/ICO/PNG favicons, touch icon and web manifest.")
 
 

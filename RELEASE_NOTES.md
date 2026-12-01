@@ -1,7 +1,5 @@
-Added configurable file destinations and filename templates, with global defaults in Settings and independent OCR/originals overrides in each profile. Originals and searchable outputs can share either output mount with distinct names.
+Updated the standpipe logo with revised proportions and regenerated all SVG, PNG and ICO assets, including browser favicons, app icons and the Apple touch icon.
 
-Templates support source/profile names, queue dates and times, job IDs, preserved input subdirectories and numeric date formatting. Live previews, native tooltips, built-in token help and README examples explain the controls.
+The asset generator preserves the source framing and centers square icons without stretching or cropping. Header, favicon and web manifest references use content versions so browsers load updated artwork. The Unraid template references this release's icon.
 
-Effective rules and timestamp context are frozen at enqueue. Per-artifact SQLite reservations prevent concurrent and cross-role filename collisions. Existing reserved jobs keep their paths; old backups and unreserved legacy jobs retain previous defaults. Archive hash verification, input cleanup, restart recovery and reprocessing are preserved. The resource status line has more separation below the queue controls.
-
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.3.0` after publishing completes. The attached Compose file and Unraid template use this version.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.3.1` after publishing completes. The attached Compose file and Unraid template use this version.
