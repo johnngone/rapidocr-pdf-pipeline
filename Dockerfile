@@ -15,7 +15,7 @@ COPY src/ src/
 RUN /opt/cpu/bin/pip install --no-deps .
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
 RUN chmod 755 /usr/local/bin/entrypoint && groupadd -g 1000 app && useradd -u 1000 -g app -M -d /data app
-ARG VERSION=0.2.8
+ARG VERSION=0.2.9
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="RapidOCR PDF Pipeline" \
       org.opencontainers.image.source="https://github.com/johnngone/rapidocr-pdf-pipeline" \

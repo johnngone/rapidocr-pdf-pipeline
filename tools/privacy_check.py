@@ -12,6 +12,14 @@ import re
 import subprocess
 import struct
 
+PUBLIC_ICONS = {
+    "src/folderocr/static/favicon-16x16.png": 16,
+    "src/folderocr/static/favicon-32x32.png": 32,
+    "src/folderocr/static/apple-touch-icon.png": 180,
+    "src/folderocr/static/icon-192.png": 192,
+    "src/folderocr/static/icon-512.png": 512,
+}
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -70,7 +78,22 @@ def main():
                         ).encode()
                         + b"\n"
                     )
-        if path.suffix.lower() in {
+        public_icon = name in PUBLIC_ICONS
+        if public_icon:
+            # Only these generated public icons may bypass the document ban.
+            # Reject metadata chunks, so source paths and author tags cannot hide here.
+            size = PUBLIC_ICONS[name]
+            if data[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack_from(
+                ">II", data, 16
+            ) != (size, size):
+                failures.append((name, "invalid public icon"))
+            offset = 8
+            while offset + 12 <= len(data):
+                length = struct.unpack_from(">I", data, offset)[0]
+                if data[offset + 4 : offset + 8] not in {b"IHDR", b"IDAT", b"IEND"}:
+                    failures.append((name, "unexpected public icon metadata"))
+                offset += length + 12
+        if not public_icon and path.suffix.lower() in {
             ".pdf",
             ".jpg",
             ".jpeg",

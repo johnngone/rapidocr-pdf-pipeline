@@ -1,5 +1,7 @@
 # RapidOCR PDF Pipeline
 
+<img src="src/folderocr/static/logo.svg" alt="RapidOCR PDF Pipeline logo" width="80" height="80">
+
 Drop PDFs or images into a folder, receive searchable PDFs and extraction sidecars, and archive the unchanged originals after successful verification. Everything runs locally in one container, with a small desktop/mobile dashboard.
 
 **Status:** initial release. CPU execution is covered by automated tests. The isolated CUDA runtime is experimental until validated on the intended GPU. Start with copies in separate test folders.
@@ -16,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.8
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.2.9
 ```
 
 | Mount | Purpose |
@@ -86,7 +88,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.2.8`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.2.9`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 

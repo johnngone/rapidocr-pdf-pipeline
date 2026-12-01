@@ -15,6 +15,11 @@ folders/
 *.jpg
 *.jpeg
 *.png
+!src/folderocr/static/favicon-16x16.png
+!src/folderocr/static/favicon-32x32.png
+!src/folderocr/static/apple-touch-icon.png
+!src/folderocr/static/icon-192.png
+!src/folderocr/static/icon-512.png
 *.sqlite3*
 *.log
 .coverage
