@@ -162,6 +162,7 @@ nav [aria-current="page"] {
   flex-wrap: wrap;
 }
 .review-page {
+  overflow-x: auto;
   border-bottom: 1px solid;
 }
 .review-page > p {
@@ -199,8 +200,7 @@ dialog {
   gap: 1rem;
 }
 .pane {
-  height: 72vh;
-  overflow: auto;
+  min-width: 0;
   border: 1px solid;
 }
 .pane svg {

@@ -158,12 +158,8 @@ async function jump() {
     Math.min(job.completed_pages || 1, Number($("#page").value) || 1),
   );
   await loadPage(number);
-  for (const side of ["source", "text"]) {
-    const pane = $(`#${side}-pane`),
-      page = $(`#${side}-page-${number}`).parentElement;
-    pane.scrollTop +=
-      page.getBoundingClientRect().top - pane.getBoundingClientRect().top - 1;
-  }
+  const side = $("#source-side").offsetWidth ? "source" : "text";
+  $(`#${side}-page-${number}`).parentElement.scrollIntoView({ block: "start" });
   select(number);
 }
 function continuousPages() {
@@ -174,7 +170,7 @@ function continuousPages() {
         for (const entry of entries)
           if (entry.isIntersecting) loadPage(Number(entry.target.dataset.page));
       },
-      { root: pane, rootMargin: "600px 0px" },
+      { rootMargin: "600px 0px" },
     );
     for (let number = 1; number <= job.completed_pages; number++) {
       const page = document.createElement("div"),
@@ -211,32 +207,18 @@ async function boot() {
     angle = (angle + 90) % 360;
     renderAll();
   };
-  let scrolling = false;
-  for (const [from, to] of [
-    ["source-pane", "text-pane"],
-    ["text-pane", "source-pane"],
-  ])
-    $("#" + from).onscroll = () => {
-      const pane = $("#" + from);
-      if (!pane.clientWidth) return;
-      const pages = Array.from(pane.children);
-      const top = pane.getBoundingClientRect().top;
+  window.addEventListener(
+    "scroll",
+    () => {
+      const side = $("#source-side").offsetWidth ? "source" : "text";
+      const pages = Array.from($(`#${side}-pane`).children);
       const current = pages.find(
-        (p) => p.getBoundingClientRect().bottom > top + pane.clientHeight / 2,
+        (page) => page.getBoundingClientRect().bottom > innerHeight / 2,
       );
       if (current) select(Number(current.dataset.page));
-      if (scrolling || !$("#sync").checked) return;
-      scrolling = true;
-      let a = $("#" + from),
-        b = $("#" + to);
-      b.scrollTop =
-        (a.scrollTop / Math.max(1, a.scrollHeight - a.clientHeight)) *
-        (b.scrollHeight - b.clientHeight);
-      b.scrollLeft =
-        (a.scrollLeft / Math.max(1, a.scrollWidth - a.clientWidth)) *
-        (b.scrollWidth - b.clientWidth);
-      requestAnimationFrame(() => (scrolling = false));
-    };
+    },
+    { passive: true },
+  );
   for (const b of document.querySelectorAll("[data-pane]"))
     b.onclick = () => {
       for (const p of document.querySelectorAll(".review-side"))

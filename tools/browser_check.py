@@ -377,8 +377,8 @@ def main():
                 page.locator("#boxes").check()
                 page.locator("#overlay").check()
                 assert page.locator("#source-pane .review-page").count() == 2
-                page.locator("#source-pane").evaluate(
-                    "e => e.scrollTop = e.scrollHeight"
+                page.locator("#source-page-2").evaluate(
+                    "e => e.parentElement.scrollIntoView()"
                 )
                 page.wait_for_function(
                     "document.querySelector('#page-text').textContent.includes('PAGE 2')"

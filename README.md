@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.4.3
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.4.4
 ```
 
 | Mount | Purpose |
@@ -52,7 +52,7 @@ Existing-text policies are replace invisible OCR, skip text-containing pages, or
 
 Deskew can affect only the OCR working image or the output page too. Automatic estimation is limited to +/-5 degrees; manual overrides support previews. Output deskew expands the canvas. OCR runs on original-quality input before output compression. Geometry, source/output quadrilaterals and affine transforms are recorded in PDF points, with a top-left origin.
 
-Open Review from History to compare source and positioned text in continuous scrolling panes. Pages load as you scroll; the page field jumps directly to a page. Zoom, rotation, boxes and overlay apply across loaded pages. Mobile has a source/text toggle. A selected-page before/after preview applies a saved profile without queuing the document or moving its original. Compression preview sizes apply only to that page.
+Open Review from History to compare source and positioned text using the main browser scrollbar, with source and text side by side. Pages load as you scroll; the page field jumps directly to a page. Zoom, rotation, boxes and overlay apply across loaded pages. Mobile has a source/text toggle. A selected-page before/after preview applies a saved profile without queuing the document or moving its original. Compression preview sizes apply only to that page.
 
 ## File Management
 
@@ -168,7 +168,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.4.3`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.4.4`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 
