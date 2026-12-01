@@ -184,7 +184,7 @@ Run `python tools/pipeline_benchmark.py ISOLATED_ROOT SAMPLE.pdf [SAMPLE.pdf ...
 
 CI caches checksum-verified model downloads and uses the runner's installed Chrome for desktop/mobile checks. When a branch and matching release tag arrive together, the release workflow runs the full checks once. Superseded branch runs are cancelled.
 
-Docker builds CPU dependencies, GPU dependencies and models in independent stages. Application-only changes do not invalidate GPU/model layers. A release tests the image and publishes from the same builder, reusing its local cache. Dependency cache exports have a two-minute limit and cache-service errors do not fail a tested build. The first build after a layer-layout change populates the new cache; cold builds and registry uploads still depend on network speed.
+Docker builds CPU dependencies, GPU dependencies and models in independent stages. Application-only changes do not invalidate GPU/model layers. A release tests the image and publishes from the same builder, reusing its local cache. A separate step updates the GHCR `buildcache` tag after validation/publication; it has a two-minute limit and cache-service errors do not fail a tested build. Pull requests read the public cache without registry write credentials. The first build after a layer-layout change populates the new cache; cold builds and registry uploads still depend on network speed.
 
 CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container build, and an offline CPU upload/OCR/archive smoke test. Physical GPU acceptance and external PDF viewer behavior still require target-machine testing. Tests do not establish recognition accuracy on every drawing or guarantee language-model retrieval quality.
 
