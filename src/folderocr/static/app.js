@@ -679,6 +679,15 @@ function time(s) {
     ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
     : `${Math.round(s)}s`;
 }
+function fileSize(bytes) {
+  const units = ["B", "KiB", "MiB", "GiB"];
+  let unit = 0;
+  while (bytes >= 1024 && unit < units.length - 1) {
+    bytes /= 1024;
+    unit++;
+  }
+  return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[unit]}`;
+}
 function renderJobs(jobs) {
   let root = $("#jobs");
   root.replaceChildren();
@@ -722,6 +731,8 @@ function renderJobs(jobs) {
         `${j.stage} · ${j.completed_pages}/${j.total_pages || "?"} pages · ${time(elapsed)}${rate ? ` · ${rate.toFixed(1)} ${ocrRate ? "OCR " : ""}pages/min` : ""}${eta}`,
       ),
     );
+    if (document.body.dataset.view === "history" && j.state === "completed" && Number.isFinite(j.output_bytes))
+      card.append(el("p", `PDF size: ${fileSize(j.output_bytes)}`));
     if (j.state === "processing" && j.compression_state)
       card.append(el("p", j.compression_state === "completed"
         ? "Compression complete"

@@ -74,6 +74,11 @@ def main():
                 page.goto(base + "/history")
                 page.wait_for_selector(".job")
                 assert page.locator(".job").count() == 1
+                assert page.locator(".job").inner_text().find("PDF size: ") >= 0
+                assert (
+                    db.get(job["id"])["output_bytes"]
+                    == Path(db.get(job["id"])["outputs"]["pdf"]).stat().st_size
+                )
                 clear = page.locator("#clear-history")
                 assert (
                     clear.bounding_box()["y"]
