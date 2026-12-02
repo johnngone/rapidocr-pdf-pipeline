@@ -38,12 +38,33 @@ def archive_job(db, paths, job_id, work):
     job = db.get(job_id)
     validate_job_paths(job, paths)
     db.update(job_id, state="archiving", stage="Archiving original", error=None)
-    snapshot = work / ("source" + Path(job["source"]).suffix.lower())
+    snapshot = work / (
+        "source"
+        + Path(
+            job["relative"] if job.get("source_is_7z") else job["source"]
+        ).suffix.lower()
+    )
     archive = Path(job["archive"])
+    compressed = (
+        job.get("file_rules", {}).get("originals", {}).get("compress_7z", False)
+    )
     if not job["reprocess"]:
+        payload = snapshot
+        if compressed:
+            from .archives import prepare, verify
+
+            payload = prepare(
+                snapshot,
+                work / "original.7z",
+                job["file_rules"]["originals"].get("compression_level", 5),
+                job["source_hash"],
+                member_name=Path(job["relative"]).name,
+            )
         if not archive.exists():
-            verified_copy(snapshot, archive, job["source_hash"])
-        if sha256(archive) != job["source_hash"]:
+            verified_copy(payload, archive, sha256(payload))
+        if compressed:
+            verify(archive, job["source_hash"])
+        elif sha256(archive) != job["source_hash"]:
             raise IOError("Archived original failed hash verification")
         source = Path(job["source"])
         if source.exists():
@@ -59,6 +80,10 @@ def archive_job(db, paths, job_id, work):
                     "Input changed while processing; its newer version was left in the input folder"
                 )
                 db.update(job_id, warnings=warnings)
+    elif job.get("source_is_7z"):
+        from .archives import verify
+
+        verify(archive, job["source_hash"])
     elif not archive.exists() or sha256(archive) != job["source_hash"]:
         raise IOError("Original used for reprocessing changed or disappeared")
     # Recheck every published artifact before completion (also on restart).
@@ -92,7 +117,7 @@ def cleanup_work(work):
     cleanup_compression(work)
     for path in work.iterdir():
         if path.is_file() and (
-            path.suffix == ".pdf" or path.name.startswith("source.")
+            path.suffix in {".pdf", ".7z"} or path.name.startswith("source.")
         ):
             try:
                 path.unlink(missing_ok=True)
@@ -112,6 +137,10 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
         validate_image_processing,
     )
 
+    if job.get("file_rules", {}).get("originals", {}).get("compress_7z"):
+        from .archives import executable
+
+        executable()
     update(stage="Preflight: checking destinations")
     validate_job_paths(job, paths)
     targets = [Path(value) for value in job["outputs"].values()]
@@ -334,7 +363,12 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         actual_device=device,
         started=job.get("started", time.time()),
     )
-    snapshot = work / ("source" + Path(job["source"]).suffix.lower())
+    snapshot = work / (
+        "source"
+        + Path(
+            job["relative"] if job.get("source_is_7z") else job["source"]
+        ).suffix.lower()
+    )
     if (
         not snapshot.exists()
         or not job.get("source_hash")
@@ -359,10 +393,17 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
                 raise OSError(
                     f"Insufficient free space in {directory}; need at least {required // 1048576} MiB"
                 )
-        expected = sha256(source)
+        source_digest = sha256(source)
         snapshot.unlink(missing_ok=True)
-        verified_copy(source, snapshot, expected)
-        if fingerprint(source) != job["fingerprint"] or sha256(source) != expected:
+        if job.get("source_is_7z"):
+            from .archives import extract
+
+            extract(source, snapshot, lambda: _cancel(db, job_id))
+            expected = sha256(snapshot)
+        else:
+            expected = source_digest
+            verified_copy(source, snapshot, expected)
+        if fingerprint(source) != job["fingerprint"] or sha256(source) != source_digest:
             snapshot.unlink(missing_ok=True)
             raise InputChanged(
                 "Input changed while copying; waiting for a stable version"
@@ -434,15 +475,38 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     import threading
 
     stop = threading.Event()
-    output_pool = ThreadPoolExecutor(max_workers=1)
+    output_pool = ThreadPoolExecutor(max_workers=2)
     compression = output_pool.submit(
         prepare_output, db, paths, job, profile, work, prepared_output, update, stop
     )
+
+    original_archive = None
+    if not job["reprocess"] and job.get("file_rules", {}).get("originals", {}).get(
+        "compress_7z"
+    ):
+        from .archives import prepare
+
+        def archive_check():
+            if stop.is_set():
+                raise Cancelled("Archive preparation stopped")
+            _cancel(db, job_id)
+
+        original_archive = output_pool.submit(
+            prepare,
+            snapshot,
+            work / "original.7z",
+            job["file_rules"]["originals"].get("compression_level", 5),
+            job["source_hash"],
+            archive_check,
+            Path(job["relative"]).name,
+        )
 
     def check_work():
         _cancel(db, job_id)
         if compression.done():
             compression.result()
+        if original_archive is not None and original_archive.done():
+            original_archive.result()
 
     try:
         for number, angle in enumerate(prepared_output["angles"], 1):
@@ -503,6 +567,8 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         if not compression.done():
             update(stage="Waiting for output compression")
         converted = compression.result()
+        if original_archive is not None:
+            original_archive.result()
         doc = fitz.open(converted)
         for page in doc:
             _cancel(db, job_id)

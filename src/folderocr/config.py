@@ -29,10 +29,15 @@ class OcrFileRule(FileRule):
     save_json: bool = True
 
 
+class OriginalFileRule(FileRule):
+    compress_7z: bool = False
+    compression_level: int = Field(default=5, ge=0, le=9)
+
+
 class FileRules(StrictModel):
     ocr: OcrFileRule = Field(default_factory=OcrFileRule)
-    originals: FileRule = Field(
-        default_factory=lambda: FileRule(
+    originals: OriginalFileRule = Field(
+        default_factory=lambda: OriginalFileRule(
             destination="originals", filename="{name}.original"
         )
     )
@@ -40,7 +45,7 @@ class FileRules(StrictModel):
 
 class FileOverrides(StrictModel):
     ocr: OcrFileRule | None = None
-    originals: FileRule | None = None
+    originals: OriginalFileRule | None = None
 
 
 class NamingPreview(StrictModel):

@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.5
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.6
 ```
 
 | Mount | Purpose |
@@ -190,7 +190,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.5.5`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.5.6`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 
@@ -203,3 +203,5 @@ AGPL-3.0-or-later; see `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 ## Clearing jobs
 
 Home's **Clear queue** removes waiting job records and their data; active documents continue processing. **Clear history** on History deletes finished job records, checkpoints, previews, and worker logs. Both actions clean up only inside `/data`: input files, generated PDFs/sidecars, and archived originals in the document mounts remain untouched. Clear queue also pauses folder ingestion and scheduling. Clear history pauses them when cleared jobs still have unprocessed input files. No cleared-file list is retained. Resuming the queue allows files still in the input folder to be picked up again. Both actions require a second click on the red confirmation button within two seconds. If cleanup fails, the record remains so you can retry.
+
+Originals can optionally be archived as 7z under File Management, globally or per profile. The default is off; levels range from 0 (store) through 9 (strongest), with 5 as normal. Archiving overlaps OCR and output compression using one CPU thread to limit contention. Already compressed PDFs may barely shrink. Names retain the original extension followed by `.7z`. The archive is extracted and SHA-256 checked before the input is removed; original bytes remain unchanged inside it. Review and reprocessing extract the original into job-owned temporary storage under the data folder. Docker bundles 7z; source installations require `7zz` or `7z`.

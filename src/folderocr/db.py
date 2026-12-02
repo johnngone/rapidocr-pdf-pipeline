@@ -216,6 +216,7 @@ class Database:
             "archive": None,
             "source_hash": None,
             "reprocess": reprocess,
+            "source_is_7z": reprocess and source.suffix.lower() == ".7z",
             "completed_pages": 0,
             "attempt": 1,
         }

@@ -126,6 +126,8 @@ def destinations(
         name = render(rule["filename"], context) + suffix
         root = roots[rule["destination"]]
         extension = Path(relative).suffix
+        if kind == "originals" and rule.get("compress_7z"):
+            extension += ".7z"
         extensions = (
             {"original": extension}
             if kind == "originals"

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM python:3.12-slim-bookworm AS base
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 gosu tini && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 gosu tini p7zip-full && rm -rf /var/lib/apt/lists/*
 RUN groupadd -g 1000 app && useradd -u 1000 -g app -M -d /data app
 WORKDIR /app
 
@@ -29,7 +29,7 @@ RUN chmod 755 /usr/local/bin/entrypoint
 FROM application AS runtime
 COPY --link --from=gpu /opt/gpu /opt/gpu
 COPY --link --from=models /opt/models /opt/models
-ARG VERSION=0.5.5
+ARG VERSION=0.5.6
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="RapidOCR PDF Pipeline" \
       org.opencontainers.image.source="https://github.com/johnngone/rapidocr-pdf-pipeline" \

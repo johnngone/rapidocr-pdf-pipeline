@@ -608,6 +608,28 @@ function renderFileRules(value, override) {
         fields.append(label);
       }
     }
+    if (key === "originals") {
+      const label = el("label", "7z compress original"), input = el("input");
+      label.className = "sidecar-option";
+      label.title = "Losslessly archive the unmodified original as .pdf.7z (or its original extension plus .7z). Already compressed scans may shrink very little. Runs alongside OCR using one CPU thread.";
+      input.type = "checkbox";
+      input.dataset.fileField = "compress_7z";
+      input.checked = effective.compress_7z || false;
+      input.disabled = override && !toggle.checked;
+      label.prepend(input);
+      fields.append(label);
+      const levelLabel = el("label", "7z compression level"), level = el("input");
+      levelLabel.title = "0 = store without compression; 1 = fastest; 5 = normal; 9 = strongest compression, slower and more memory. Applies only when 7z archiving is enabled.";
+      level.type = "number";
+      level.min = 0;
+      level.max = 9;
+      level.step = 1;
+      level.value = effective.compression_level ?? 5;
+      level.dataset.fileField = "compression_level";
+      level.disabled = override && !toggle.checked;
+      levelLabel.append(level);
+      fields.append(levelLabel);
+    }
     group.append(fields);
     target.append(group);
   }
