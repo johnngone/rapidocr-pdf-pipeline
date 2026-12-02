@@ -47,3 +47,22 @@ def test_convolution_selection_handles_cuda_initialization_error(monkeypatch):
 
     monkeypatch.setattr(ctypes, "CDLL", lambda name: Driver())
     assert cuda_convolution_algorithm(0) == "HEURISTIC"
+
+
+def test_gpu_memory_failure_has_actionable_message():
+    import numpy as np
+    import pytest
+    from folderocr.engine import Engine, GPUError
+
+    engine = object.__new__(Engine)
+    engine.device = "gpu"
+
+    def allocation_failure(image):
+        raise RuntimeError(
+            "Failed to allocate memory for requested buffer of size 61612032"
+        )
+
+    engine.ocr = allocation_failure
+    with pytest.raises(GPUError, match="Reduce OCR workers") as caught:
+        engine.recognize(np.zeros((2, 2, 3), dtype=np.uint8))
+    assert isinstance(caught.value.__cause__, RuntimeError)

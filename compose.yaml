@@ -1,6 +1,6 @@
 services:
   ocr:
-    image: ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.9
+    image: ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.10
     restart: unless-stopped
     ports:
       - "8080:8080"

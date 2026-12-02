@@ -69,6 +69,12 @@ class PageProcessor:
             begin = time.perf_counter()
             # Reuse preflight's angle: final PDF geometry has already settled.
             working = profile.model_copy(update={"deskew_angle": angle})
+            from .resources import require_memory, page_memory_mb
+
+            require_memory(
+                page_memory_mb(page.rect.width, page.rect.height, profile.ocr_dpi),
+                self.resources,
+            )
             image, inverse, _ = raster_for_ocr(page, working, existing)
             render_seconds = time.perf_counter() - begin
             if self.engine is None:

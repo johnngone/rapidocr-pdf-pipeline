@@ -40,6 +40,7 @@ class Database:
                 CREATE INDEX IF NOT EXISTS jobs_source ON jobs(source_key, fingerprint);
                 CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state, created);
                 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, kind TEXT NOT NULL, created REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS resource_samples(key TEXT PRIMARY KEY, ram_mb REAL NOT NULL, gpu_mb REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS artifact_paths(path TEXT PRIMARY KEY, job_id TEXT NOT NULL);
             """)
             initialized = con.execute(
@@ -206,6 +207,15 @@ class Database:
             "profile": selected,
             "profile_changes": profile_changes(profiles[key], selected),
             "resources": settings.resources.model_dump(),
+            "execution": None,
+            "resource_retries": 0,
+            "resource_paused": False,
+            "resource_pressure": None,
+            "resource_events": [],
+            "resource_adjustments": {},
+            "retry_at": 0,
+            "ram_required_mb": 0,
+            "disk_required_mb": 0,
             "image_dpi": selected["image_dpi"] or settings.image_dpi,
             "minimum_free_mb": settings.minimum_free_mb,
             "page": 0,
@@ -281,6 +291,20 @@ class Database:
                 (job_id, "job", job["updated"]),
             )
         return job
+
+    def resource_sample(self, key):
+        with self.connection() as con:
+            row = con.execute(
+                "SELECT ram_mb,gpu_mb FROM resource_samples WHERE key=?", (key,)
+            ).fetchone()
+            return dict(row) if row else {"ram_mb": 0, "gpu_mb": 0}
+
+    def observe_resources(self, key, ram_mb, gpu_mb):
+        with self.connection(True) as con:
+            con.execute(
+                "INSERT INTO resource_samples VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET ram_mb=max(ram_mb,excluded.ram_mb),gpu_mb=max(gpu_mb,excluded.gpu_mb)",
+                (key, ram_mb, gpu_mb),
+            )
 
     def reserve(self, job_id: str, output: Path, originals: Path):
         with self.connection(True) as con:

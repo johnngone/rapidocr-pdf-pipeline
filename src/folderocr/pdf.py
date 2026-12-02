@@ -16,10 +16,16 @@ from .config import Profile
 from .vendor.invisible_text import strip_invisible_text
 
 
-def image_to_pdf(source: Path, destination: Path, default_dpi: int):
-    doc = fitz.open()
-    with Image.open(source) as image:
+def image_to_pdf(source: Path, destination: Path, default_dpi: int, resources=None):
+    from .resources import require_memory
+    from .config import Resources
+
+    with fitz.open() as doc, Image.open(source) as image:
         for frame in ImageSequence.Iterator(image):
+            require_memory(
+                max(64, frame.width * frame.height * 32 / 1048576),
+                resources or Resources(),
+            )
             original = frame.copy()
             oriented = ImageOps.exif_transpose(original)
             dpi = frame.info.get("dpi", (default_dpi, default_dpi))
@@ -46,18 +52,19 @@ def image_to_pdf(source: Path, destination: Path, default_dpi: int):
                 width=oriented.width * 72 / dpi[0], height=oriented.height * 72 / dpi[1]
             )
             page.insert_image(page.rect, stream=payload)
-    doc.save(destination, deflate=True)
-    doc.close()
+        doc.save(destination, deflate=True)
 
 
-def prepare_pdf(source: Path, destination: Path, profile: Profile, image_dpi: int):
+def prepare_pdf(
+    source: Path, destination: Path, profile: Profile, image_dpi: int, resources=None
+):
     normalized = destination.with_name("normalized.pdf")
     if source.suffix.lower() == ".pdf":
         import shutil
 
         shutil.copyfile(source, normalized)
     else:
-        image_to_pdf(source, normalized, image_dpi)
+        image_to_pdf(source, normalized, image_dpi, resources)
     with pikepdf.open(normalized) as pdf:
         if pdf.is_encrypted:
             raise ValueError("Encrypted PDFs must be decrypted before ingestion")
@@ -552,6 +559,17 @@ def _compress_image(task):
     profile = Profile.model_validate(options)
     with worker_slot(data, "compression", workers, job_id), pikepdf.open(source) as pdf:
         obj = pdf.get_object((xref, 0))
+        from .resources import ResourcePressure, require_memory
+        from .config import Resources
+
+        if job_id:
+            from .parallel import _database
+
+            job = _database(data).get(job_id)
+            require_memory(
+                max(64, int(obj.Width) * int(obj.Height) * 32 / 1048576),
+                Resources.model_validate(job["execution"] or job["resources"]),
+            )
         try:
             image = pikepdf.PdfImage(obj).as_pil_image()
             if scale < 0.999:
@@ -566,6 +584,16 @@ def _compress_image(task):
             with pikepdf.Pdf.new() as encoded:
                 encoded.Root.Payload = encoded.copy_foreign(obj)
                 encoded.save(target)
+        except (ResourcePressure, MemoryError):
+            raise
+        except OSError as error:
+            import errno
+
+            if error.errno in {errno.ENOMEM, errno.ENOSPC}:
+                raise
+            raise ValueError(
+                f"Cannot transform embedded image {xref}: {error}"
+            ) from error
         except Exception as error:
             raise ValueError(
                 f"Cannot transform embedded image {xref}: {error}"

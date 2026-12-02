@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.9
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.10
 ```
 
 | Mount | Purpose |
@@ -62,11 +62,11 @@ Open Review from History to compare source and positioned text using the main br
 
 ## Workers and resources
 
-Global Resources in Settings includes editable **OCR workers**, **Compression workers**, **CPU threads per OCR worker**, and **Concurrent documents** controls. New installations default to two OCR workers, three threads per OCR worker, four compression workers, and one concurrent document. Existing saved values are retained. OCR uses persistent child processes that take the next unfinished page. Finished pages are checkpointed independently and final text is placed in page order, even when recognition finishes out of order. Review can open the pages that are already complete.
+Global Resources in Settings includes editable **OCR workers**, **Compression workers**, **CPU threads per OCR worker**, and **Concurrent documents** controls. New installations use Auto resource management with three CPU threads per OCR worker and one concurrent document. Auto sizes worker counts from available capacity; select Manual worker limits to use the editable OCR/compression counts as ceilings. OCR uses persistent child processes that take the next unfinished page. Finished pages are checkpointed independently and final text is placed in page order, even when recognition finishes out of order. Review can open the pages that are already complete.
 
 After preflight, compression workers encode unique embedded images while OCR workers recognize pages from the original-quality source. Shared images remain shared and images are encoded only once. Independent OCR checkpoints and a completed compressed base are reused after interruption. Publication waits for both branches and final verification; a late encoding failure retains completed OCR so retry does not repeat recognition. The dashboard shows both OCR and compression progress.
 
-Worker activity is limited across documents using crash-released OS locks under `/data/worker-slots`. The lowest limit in active job snapshots applies; settings changes affect newly queued jobs. Concurrent documents still limits document coordinators. CPU inference demand can approach OCR workers multiplied by CPU threads, plus compression work. Each OCR process loads separate models; GPU workers also load separate GPU sessions and their memory-arena setting is per session, not a total VRAM cap. Higher settings can increase memory use and reduce speed.
+Worker activity is limited across documents using crash-released OS locks under `/data/worker-slots`. The lowest admitted execution limit applies; settings changes affect newly queued jobs. Concurrent documents still limits document coordinators. CPU inference demand can approach OCR workers multiplied by CPU threads, plus compression work. Each OCR process loads separate models; GPU workers also load separate GPU sessions and their memory-arena setting is per session, not a total VRAM cap. Higher settings can increase memory use and reduce speed.
 
 ## File Management
 
@@ -137,9 +137,7 @@ Paths are reserved together before OCR; collisions add `__<short-job-id>` before
 the extension, with a full-ID fallback. Files are never overwritten. Archive
 verification must succeed before removing the unchanged input. Reprocessing
 uses the stored archive and creates new outputs without moving that archive.
-Existing reserved jobs retain their paths; older unreserved jobs use the old
-defaults. Older configuration backups load with default rules and inherited
-profile settings. These rules do not rename previously completed files.
+Existing reserved jobs retain their paths. These rules do not rename previously completed files.
 
 The settings/profile APIs and JSON configuration export include a `files`
 object with `ocr` and `originals` groups. Each global group contains
@@ -150,7 +148,7 @@ accepts `rules`, optional `overrides`, `relative`, and `profile_name`, returning
 
 ## Recovery and operation
 
-The watcher receives filesystem events and reconciles recursively at startup and periodically. Temporary/hidden files and symlinks are ignored. Completed uploads join the same queue. Settings and profiles are frozen at enqueue; later changes apply to new jobs.
+The watcher receives filesystem events and reconciles recursively at startup and periodically. Temporary/hidden files and symlinks are ignored. Completed uploads join the same queue. Upload publication and admission are synchronized with the watcher so the selected profile is retained. Uploading does not restart or modify active jobs. Settings and profiles are frozen at enqueue; later changes apply to new jobs.
 
 Before OCR, preflight checks destination writes and atomic publication, available disk space, image structures and encoder availability, every page at OCR resolution, deskew/output geometry, and text-layer fonts. Unsupported transparency/masks cause page-specific compression fallback to the source images rather than document failure. OCR and compression then run concurrently, followed by output rendering and text verification before publication. Destination checks run again on retry. Later disk, device, inference or encoding failures can still occur; originals and completed OCR checkpoints remain protected.
 
@@ -190,7 +188,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.5.9`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.5.10`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 
@@ -209,3 +207,18 @@ Originals can optionally be archived as 7z under File Management, globally or pe
 Profile edits can be discarded with **Reset**, beside the save buttons. **Retry** and **Reprocess** use the profile last selected on Home, including unsaved edits from that tab. Different retry settings start a fresh job; unchanged settings retain recovery checkpoints. History marks unsaved profile changes as **modified** and lists the saved and selected values under **Profile modifications**. These records are captured when the job is queued.
 
 History lists jobs by finish time, newest first, and displays timestamps in the browser local timezone. Old database reservation migration and older preflight checkpoint compatibility are no longer supported; incompatible checkpoint versions rerun preflight. Jobs require their captured naming rules and naming context.
+
+GPU page transfers use process pipes and do not require increasing Docker shared-memory size. GPU memory allocation failures include resource-setting guidance in the dashboard; full tracebacks remain in worker logs. Auto execution retries on CPU if GPU inference fails. Multiple GPU documents can retain additional model copies in VRAM while waiting for page-worker slots.
+
+Pause changes only the queue pause state. Pending job actions remain disabled during live updates. During upload, file selection is locked; partial failures retain only failed files for retry, and the upload progress indicator closes when the request finishes.
+
+
+### Resource protection
+
+Settings offers **Auto** resource management by default and **Manual worker limits**. Auto detects usable CPU cores, CPU affinity/quota, host/container RAM limits, and GPU memory. It chooses OCR and compression worker counts and uses an ONNX arena budget of at least 2048 MiB. Manual uses the entered worker counts as ceilings; both modes enforce memory admission. Requested job settings remain frozen; actual execution settings and resource adjustments are displayed separately.
+
+Set minimum **RAM headroom** and **GPU headroom** in MiB. The larger of that minimum and 10% of usable memory is kept available. Admission reserves capacity for every model copy a document may load, including models waiting between pages. Aggregate model/workload memory observations improve later estimates; these observations contain no document names or job identifiers. Reservations and sampling are conservative estimates, not an operating-system RAM/VRAM cap or a guarantee against allocations by other applications.
+
+When headroom is insufficient, documents wait in the queue. If pressure develops during processing, one document yields: workers stop, memory is released, and valid page checkpoints remain. Resource failures retry with fewer OCR/compression workers and a smaller recognition batch, with exponential cooldown from the configured initial delay up to five minutes. Auto execution can fall back to CPU after repeated GPU-memory failures. Image resolution, processing profile, and completed page results are retained. Unsupported inputs and unrelated crashes remain visible failures rather than being retried as memory problems.
+
+The automatic resource retry count bounds recovery attempts. After it is exhausted, the document stays **paused** in the queue. Adjust global resource settings and click **Resume** to use those settings while retaining its profile and checkpoints. Resume is also available while waiting for capacity or cooldown, to explicitly apply current limits. Cooldowns, adjustments, and resource pauses survive application restarts. Publishing and archiving are protected from proactive memory yielding; disk-space failures preserve their finalization checkpoints and original input for retry. No automatic recovery deletes input, published output, or archived originals.

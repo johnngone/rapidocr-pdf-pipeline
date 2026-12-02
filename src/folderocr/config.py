@@ -105,6 +105,11 @@ class Profile(StrictModel):
 
 
 class Resources(StrictModel):
+    management: Literal["auto", "manual"] = "auto"
+    ram_reserve_mb: int = Field(default=512, ge=128, le=1048576)
+    gpu_reserve_mb: int = Field(default=512, ge=128, le=131072)
+    resource_retries: int = Field(default=3, ge=0, le=10)
+    retry_delay_seconds: int = Field(default=10, ge=1, le=300)
     device: Literal["auto", "cpu", "gpu"] = "auto"
     cpu_threads: int = Field(default=3, ge=1, le=256)
     ocr_workers: int = Field(default=2, ge=1, le=16)

@@ -98,8 +98,11 @@ def test_disk_full_never_moves_input(paths, db, monkeypatch):
     monkeypatch.setattr(
         shutil, "disk_usage", lambda _: type(usage)(usage.total, usage.total, 0)
     )
-    with pytest.raises(OSError, match="Insufficient free space"):
+    from folderocr.resources import ResourcePressure
+
+    with pytest.raises(ResourcePressure, match="Insufficient free space") as caught:
         process_job(j["id"], paths, engine_factory=FakeEngine)
+    assert caught.value.kind == "disk"
     assert (
         src.exists()
         and not list(paths.output.iterdir())

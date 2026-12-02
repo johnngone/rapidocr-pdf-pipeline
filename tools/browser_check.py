@@ -99,6 +99,15 @@ def main():
                 page.screenshot(path=str(root / f"{mode}-history.png"), full_page=True)
                 page.goto(base + "/settings")
                 page.wait_for_selector("[name=cpu_threads]")
+                assert page.locator("[name=management]").input_value() in {
+                    "auto",
+                    "manual",
+                }
+                page.locator("[name=management]").select_option("auto")
+                assert page.locator("[name=ocr_workers]").is_disabled()
+                assert page.locator("[name=compression_workers]").is_disabled()
+                page.locator("[name=management]").select_option("manual")
+                assert page.locator("[name=ocr_workers]").is_enabled()
                 page.locator("[name=cpu_threads]").fill("4")
                 page.locator("[name=ocr_workers]").fill("3")
                 page.locator("[name=compression_workers]").fill("2")
@@ -231,8 +240,20 @@ def main():
                         "buffer": payload,
                     }
                 )
+                pending_uploads = []
+                page.route("**/api/upload", lambda route: pending_uploads.append(route))
                 page.locator("#upload-submit").click()
+                page.wait_for_function(
+                    "document.querySelector('#files').disabled && document.querySelector('#upload-submit').disabled"
+                )
+                page.locator("#upload").evaluate("form => form.requestSubmit()")
+                assert len(pending_uploads) == 1
+                pending_uploads.pop().continue_()
+                page.unroute("**/api/upload")
                 page.wait_for_selector('#upload-message:text("1 queued")')
+                page.wait_for_function(
+                    "!document.querySelector('#files').disabled && document.querySelector('#upload-progress').hidden"
+                )
                 queued = next(
                     j for j in db.jobs() if j["relative"] == f"browse-{mode}.pdf"
                 )
@@ -246,6 +267,28 @@ def main():
                     == "source_{date}_{name}"
                 )
                 assert db.profiles()["small-standard"]["ocr_dpi"] == original
+                page.locator("#files").set_input_files(
+                    [
+                        {
+                            "name": f"partial-{mode}.pdf",
+                            "mimeType": "application/pdf",
+                            "buffer": payload,
+                        },
+                        {
+                            "name": "unsupported.bin",
+                            "mimeType": "application/octet-stream",
+                            "buffer": b"invalid",
+                        },
+                    ]
+                )
+                page.locator("#upload-submit").click()
+                page.wait_for_function(
+                    "document.querySelector('#upload-message').textContent.includes('unsupported.bin') && !document.querySelector('#files').disabled"
+                )
+                assert page.locator("#files").evaluate(
+                    "input => [...input.files].map(file => file.name)"
+                ) == ["unsupported.bin"]
+                assert page.locator("#upload-progress").is_hidden()
                 page.locator("#save-profile").click()
                 page.wait_for_selector('#notice:text("Profile saved.")')
                 assert db.profiles()["small-standard"]["ocr_dpi"] == int(dpi)
@@ -429,6 +472,42 @@ def main():
                 assert (
                     page.locator('nav [aria-current="page"]').inner_text() == "History"
                 )
+                failed_source = paths.input / f"retry-action-{mode}.pdf"
+                failed_source.write_bytes(payload)
+                failed = db.enqueue(
+                    failed_source, failed_source.name, fingerprint(failed_source)
+                )
+                db.update(failed["id"], state="failed")
+                page.evaluate("refresh()")
+                pending_retries = []
+                retry_url = f"**/api/jobs/{failed['id']}/retry"
+                page.route(retry_url, lambda route: pending_retries.append(route))
+                retry_button = page.locator(f'[data-job-action="{failed["id"]}:Retry"]')
+                retry_button.click()
+                page.evaluate("refresh()")
+                assert retry_button.is_disabled()
+                assert len(pending_retries) == 1
+                pending_retries.pop().continue_()
+                page.unroute(retry_url)
+                page.wait_for_function(
+                    "id => !document.querySelector(`[data-job-action='${id}:Retry']`)",
+                    arg=failed["id"],
+                )
+                db.update(
+                    failed["id"],
+                    resource_paused=True,
+                    stage="Paused after resource retries",
+                    resource_retries=4,
+                )
+                page.goto(base + "/")
+                resume = page.locator(f'[data-job-action="{failed["id"]}:Resume"]')
+                resume.wait_for()
+                resume.click()
+                page.wait_for_function(
+                    "id => !document.querySelector(`[data-job-action='${id}:Resume']`)",
+                    arg=failed["id"],
+                )
+                assert not db.get(failed["id"])["resource_paused"]
                 page.goto(base + "/review/" + job["id"])
                 assert (
                     page.locator('nav [aria-current="page"]').inner_text() == "History"

@@ -1,4 +1,5 @@
 const $ = (s) => document.querySelector(s);
+const pendingActions = new Set();
 let state,
   profileID,
   deleteTimer,
@@ -56,6 +57,7 @@ function options(select, values, current) {
   if (current !== undefined) select.value = current;
 }
 const choices = {
+  management: {auto: "Auto", manual: "Manual worker limits"},
   model: ["small", "medium"],
   detection_limit: ["min", "max"],
   existing_text: {
@@ -100,6 +102,11 @@ const choices = {
   device: ["auto", "cpu", "gpu"],
 };
 const labels = {
+  management: "Resource management",
+  ram_reserve_mb: "Minimum RAM headroom (MiB)",
+  gpu_reserve_mb: "Minimum GPU headroom (MiB)",
+  resource_retries: "Automatic resource retries",
+  retry_delay_seconds: "Initial retry delay (seconds)",
   ocr_dpi: "OCR resolution (DPI)",
   detection_size: "Detection resolution (pixels)",
   recognition_max_side: "OCR working image maximum side",
@@ -119,7 +126,7 @@ const labels = {
   gpu_concurrency: "Active GPU documents (within total)",
   gpu_device: "GPU device index",
   recognition_batch: "Recognition batch size",
-  gpu_memory_mb: "ONNX arena budget (MiB)",
+  gpu_memory_mb: "ONNX arena budget - Manual (MiB)",
   stable_seconds: "File stability delay (seconds)",
   reconcile_seconds: "Folder reconciliation (seconds)",
   max_upload_mb: "Upload limit per file (MiB)",
@@ -127,12 +134,17 @@ const labels = {
   minimum_free_mb: "Minimum free disk space (MiB)",
 };
 const help = {
+  management: "Auto chooses worker counts from available CPU, RAM, container limits, GPU memory, and observed model memory. Manual uses the entered worker counts as ceilings. Both enforce memory headroom and queue work until capacity is available. Profiles and image quality remain unchanged.",
+  ram_reserve_mb: "RAM kept available for the system and dashboard. The larger of this value and 10% of usable RAM is reserved. Higher = more protection and less processing capacity. Container memory limits are included.",
+  gpu_reserve_mb: "GPU memory kept free. The larger of this value and 10% of device VRAM is reserved. Higher = more protection and fewer simultaneous GPU workers. Loaded model copies are included in admission reservations.",
+  resource_retries: "Number of automatic retries after resource failures. Parallelism and recognition batch size are reduced between attempts. Auto execution may switch to CPU. After this limit the document stays paused in the queue until Resume; completed page checkpoints are kept.",
+  retry_delay_seconds: "Initial cooldown after resource pressure. Each retry doubles this delay, up to five minutes. Work starts only when memory headroom is available. Higher = less retry activity while resources recover.",
   concurrency: "Maximum active documents in total, including CPU and GPU jobs. Each document can process multiple pages using the shared OCR and compression worker limits. Higher = more simultaneous documents, CPU and memory use; does not increase page worker limits.",
-  gpu_concurrency: "Maximum active GPU documents within the total active document limit. Total 2 and GPU 1 allows at most two documents, with at most one using GPU. Does not choose the number of OCR page workers or GPUs. Applies when GPU execution is available.",
+  gpu_concurrency: "Maximum active GPU documents within the total active document limit. Total 2 and GPU 1 allows at most two documents, with at most one using GPU. Does not choose the number of OCR page workers or GPUs. Applies when GPU execution is available. More GPU documents can retain more model copies in VRAM, even while page workers are waiting.",
   device: "Auto uses GPU after a successful self-test and falls back to CPU if unavailable. CPU uses CPU only. GPU requires working GPU execution and reports failure if unavailable.",
   gpu_device: "Zero-based GPU index: 0 is the first GPU. Used for GPU OCR; does not select how many GPUs to use.",
   recognition_batch: "Text-line crops recognized together per OCR worker. Higher may improve throughput but uses more memory; it does not increase page workers.",
-  gpu_memory_mb: "ONNX Runtime GPU memory-arena budget per inference session. Higher allows a larger arena; this is not a hard limit on total GPU memory. Multiple workers and model sessions use additional memory.",
+  gpu_memory_mb: "ONNX Runtime GPU memory-arena budget per inference session. Auto management uses at least 2048 MiB; Manual management uses this value. Higher allows a larger arena; this is not a hard limit on total GPU memory. Multiple workers and model sessions use additional memory.",
   stable_seconds: "Wait until a file has stopped changing for this many seconds before queuing it. Higher = longer wait, with more protection against ingesting unfinished copies.",
   reconcile_seconds: "Interval between full input-folder scans to catch missed filesystem events. File events still detect new files immediately. Lower = quicker recovery from missed events, with more filesystem activity.",
   max_upload_mb: "Maximum size of each dashboard upload in MiB. Does not limit files copied directly into the input folder.",
@@ -222,6 +234,15 @@ function formFields(target, obj) {
       if (key === "output_dpi") input.placeholder = "Unchanged";
     }
     const range = {
+      ram_reserve_mb: [128, 1048576, 1],
+      gpu_reserve_mb: [128, 131072, 1],
+      resource_retries: [0, 10, 1],
+      retry_delay_seconds: [1, 300, 1],
+      concurrency: [1, 16, 1],
+      gpu_concurrency: [1, 8, 1],
+      gpu_memory_mb: [128, 131072, 1],
+      recognition_batch: [1, 128, 1],
+      cpu_threads: [1, 256, 1],
       ocr_workers: [1, 16, 1],
       compression_workers: [1, 16, 1],
       cpu_threads: [1, 256, 1],
@@ -535,15 +556,25 @@ function setupSettings() {
   const resources = $("#resource-fields");
   resources.replaceChildren();
   for (const [title, keys] of Object.entries({
+    "Resource management": ["management"],
     Documents: ["device", "concurrency", "gpu_concurrency"],
     "Page workers": ["ocr_workers", "cpu_threads", "compression_workers"],
     GPU: ["gpu_device", "recognition_batch", "gpu_memory_mb"],
+    Protection: ["ram_reserve_mb", "gpu_reserve_mb", "resource_retries", "retry_delay_seconds"],
   })) {
     const group = el("fieldset"), fields = el("div", undefined, "fields");
     group.append(el("legend", title), fields);
     formFields(fields, Object.fromEntries(keys.map(key => [key, state.settings.resources[key]])));
     resources.append(group);
   }
+  const resourceMode = () => {
+    const automatic = resources.querySelector("[name=management]").value === "auto";
+    for (const key of ["ocr_workers", "compression_workers", "gpu_memory_mb"])
+      resources.querySelector(`[name=${key}]`).disabled = automatic;
+  };
+  resources.querySelector("[name=management]").onchange = resourceMode;
+  resourceMode();
+  resources.append(el("p", undefined, "resource-capacity"));
   renderFileRules(state.settings.files, false);
   queueNamingPreview();
   $("#settings-form").onsubmit = async (e) => {
@@ -748,9 +779,11 @@ function renderJobs(jobs) {
     return;
   }
   for (const j of jobs) {
+    const execution = j.execution || j.resources;
     let card = el("article", undefined, "job"),
       head = el("div", undefined, "job-head");
-    head.append(el("h2", j.relative), el("span", j.state, j.state));
+        const status = j.resource_paused ? "paused" : j.state === "queued" && (j.retry_at || j.stage.startsWith("Waiting")) ? "waiting" : j.state;
+    head.append(el("h2", j.relative), el("span", status, status));
     card.append(head);
     let elapsed = j.elapsed || 0;
     if (
@@ -798,12 +831,24 @@ function renderJobs(jobs) {
       p,
       el(
         "div",
-        `${j.profile.name}${Object.keys(j.profile_changes || {}).length ? " - modified" : ""} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${j.resources.ocr_workers} OCR workers, ${j.resources.cpu_threads} threads each, ${j.resources.compression_workers} compression workers` +
+        `${j.profile.name}${Object.keys(j.profile_changes || {}).length ? " - modified" : ""} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${execution.ocr_workers} OCR workers, ${execution.cpu_threads} threads each, ${execution.compression_workers} compression workers` +
           (j.runtime?.providers
             ? ` · ${[...new Set(j.runtime.providers.flat())].join(", ")}`
             : ""),
       ),
     );
+    if (j.execution)
+      card.append(el("div", `Resources: ${j.resources.management}; actual batch ${execution.recognition_batch}, ONNX arena ${execution.gpu_memory_mb} MiB`));
+    if (j.retry_at > Date.now() / 1000)
+      card.append(el("div", `Resource retry at ${new Date(j.retry_at * 1000).toLocaleTimeString()}`));
+    if (j.resource_events?.length) {
+      const details = el("details"), list = el("ul");
+      details.append(el("summary", `Resource adjustments: ${j.resource_events.length}`));
+      for (const event of j.resource_events)
+        list.append(el("li", `${new Date(event.time * 1000).toLocaleTimeString()}: ${event.reason}; next limits ${event.limits.ocr_workers} OCR workers, ${event.limits.compression_workers} compression workers, batch ${event.limits.recognition_batch}`));
+      details.append(list);
+      card.append(details);
+    }
     if (Object.keys(j.profile_changes || {}).length) {
       const changes = el("details"), list = el("ul");
       changes.append(el("summary", "Profile modifications"));
@@ -819,19 +864,27 @@ function renderJobs(jobs) {
     let actions = el("div", undefined, "actions");
     function button(text, fn) {
       let b = el("button", text);
+      const key = `${j.id}:${text}`;
+      b.dataset.jobAction = key;
+      b.disabled = pendingActions.has(key);
+      if (text === "Resume") b.title = "Resume from checkpoints using current global resource settings. The processing profile is retained.";
       if (["Retry", "Reprocess"].includes(text)) {
         const selected = retryProfile();
         b.title = `Use ${state.profiles[selected.profile]?.name || "the selected profile"}, including unsaved edits. Select or edit the profile on Home first.`;
       }
       b.onclick = async () => {
+        if (pendingActions.has(key)) return;
+        pendingActions.add(key);
         b.disabled = true;
         try {
           await fn();
-          await refresh();
         } catch (e) {
           notice(e.message);
         } finally {
-          b.disabled = false;
+          pendingActions.delete(key);
+          for (const button of document.querySelectorAll("[data-job-action]"))
+            if (button.dataset.jobAction === key) button.disabled = false;
+          await refresh();
         }
       };
       actions.append(b);
@@ -847,6 +900,8 @@ function renderJobs(jobs) {
       ].includes(j.state)
     )
       button("Cancel", () => api(`/api/jobs/${j.id}/cancel`, "POST"));
+    if (j.state === "queued" && (j.resource_paused || j.stage.startsWith("Waiting") || j.retry_at > Date.now() / 1000))
+      button("Resume", () => api(`/api/jobs/${j.id}/resume`, "POST"));
     if (["failed", "cancelled"].includes(j.state))
       button("Retry", () => api(`/api/jobs/${j.id}/retry`, "POST", retryProfile()));
     if (j.state === "completed")
@@ -925,6 +980,8 @@ async function refresh() {
       $("#pause").textContent = s.settings.paused
         ? "Resume queue"
         : "Pause queue";
+    const detected = $(".resource-capacity");
+    if (detected) detected.textContent = `Detected: ${s.capacity.cpu_cores} CPU cores; RAM available ${Math.floor(s.capacity.ram_available_mb)} / ${Math.floor(s.capacity.ram_total_mb)} MiB`;
     if ($("#health"))
       $("#health").textContent = JSON.stringify(
         { paths: s.paths, ...s.health },
@@ -989,14 +1046,17 @@ async function boot() {
   if ($("#profile-form")) setupProfiles();
   if ($("#pause"))
     $("#pause").onclick = async () => {
+      const button = $("#pause");
+      if (button.disabled) return;
+      button.disabled = true;
       try {
-        await api("/api/settings", "PUT", {
-          ...state.settings,
-          paused: !state.settings.paused,
-        });
-        refresh();
+        const result = await api("/api/queue/pause", "POST", {paused: !state.settings.paused});
+        state.settings.paused = result.paused;
+        await refresh();
       } catch (e) {
         notice(e.message);
+      } finally {
+        button.disabled = false;
       }
     };
   if ($("#upload")) {
@@ -1012,6 +1072,7 @@ async function boot() {
       drop.addEventListener(type, (e) => {
         e.preventDefault();
         drop.classList.toggle("dragging", type === "dragover");
+        if (files.disabled) return;
         if (type === "drop" && e.dataTransfer.files.length) {
           files.files = e.dataTransfer.files;
           files.onchange();
@@ -1019,13 +1080,14 @@ async function boot() {
       });
     $("#upload").onsubmit = (e) => {
       e.preventDefault();
+      if (submit.disabled) return;
       const data = new FormData();
       data.append("profile", profileID);
       data.append("profile_options", JSON.stringify(currentProfile()));
       for (const f of files.files) data.append("files", f);
       let x = new XMLHttpRequest();
       x.open("POST", "/api/upload");
-      submit.disabled = true;
+      submit.disabled = files.disabled = true;
       $("#upload-progress").hidden = false;
       $("#upload-progress").value = 0;
       x.upload.onprogress = (e) => {
@@ -1042,17 +1104,20 @@ async function boot() {
             (r.errors.length
               ? " · " + r.errors.map((x) => x.name + ": " + x.error).join("; ")
               : "");
-          $("#files").value = "";
+          const failed = new Set(r.errors.map(error => error.name));
+          const remaining = new DataTransfer();
+          for (const file of files.files) if (failed.has(file.name)) remaining.items.add(file);
+          files.files = remaining.files;
           files.onchange();
         } catch (e) {
           notice(e.message);
         }
-        submit.disabled = false;
         refresh();
       };
-      x.onerror = () => {
-        notice("Upload interrupted. Retry the upload.");
-        submit.disabled = false;
+      x.onerror = x.onabort = () => notice("Upload interrupted. Check the queue before retrying.");
+      x.onloadend = () => {
+        submit.disabled = files.disabled = false;
+        $("#upload-progress").hidden = true;
       };
       x.send(data);
     };

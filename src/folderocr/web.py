@@ -9,7 +9,7 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form, Body
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -24,6 +24,7 @@ from .config import Paths, Profile, Settings, NamingPreview
 from .db import ACTIVE, TERMINAL
 from .files import SUPPORTED, atomic_json, contained, fingerprint, publish
 from .service import Service
+from .resources import capacity
 
 PACKAGE = Path(__file__).parent
 
@@ -40,7 +41,7 @@ def create_app(paths: Paths | None = None, background=True):
         yield
         service.stop()
 
-    app = FastAPI(title="PDF Folder OCR", version="0.5.9", lifespan=lifespan)
+    app = FastAPI(title="PDF Folder OCR", version="0.5.10", lifespan=lifespan)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=PACKAGE / "templates")
@@ -158,6 +159,7 @@ def create_app(paths: Paths | None = None, background=True):
             "paths": paths.public(),
             "health": service.health(),
             "metrics": service.metrics(),
+            "capacity": capacity(),
         }
 
     @app.get("/api/jobs")
@@ -180,95 +182,159 @@ def create_app(paths: Paths | None = None, background=True):
     def job(job_id: str):
         return get_job(job_id)
 
+    @app.post("/api/queue/pause")
+    def pause_queue(paused: bool = Body(embed=True)):
+        with service.queue_lock:
+            settings = service.db.settings()
+            settings.paused = paused
+            service.db.save_settings(settings)
+        return {"paused": paused}
+
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: str):
-        value = get_job(job_id)
-        if value["state"] in {"publishing", "archiving"}:
-            raise HTTPException(
-                409,
-                "Publishing/archiving must finish to protect the original; pause the queue instead",
+        with service.queue_lock:
+            value = get_job(job_id)
+            if value["state"] in {"publishing", "archiving"}:
+                raise HTTPException(
+                    409,
+                    "Publishing/archiving must finish to protect the original; pause the queue instead",
+                )
+            if value["state"] in TERMINAL:
+                raise HTTPException(409, "Job is already finished")
+            changes = {"cancel_requested": True}
+            if value["state"] == "queued":
+                changes.update(state="cancelled", stage="Cancelled")
+            return service.db.update(job_id, **changes)
+
+    @app.post("/api/jobs/{job_id}/resume")
+    def resume_resources(job_id: str):
+        with service.queue_lock:
+            value = get_job(job_id)
+            if job_id in service.processes:
+                raise HTTPException(409, "Worker is still stopping; try again shortly")
+            waiting = (
+                value.get("resource_paused")
+                or value["stage"].startswith("Waiting")
+                or value.get("retry_at", 0)
             )
-        if value["state"] in TERMINAL:
-            raise HTTPException(409, "Job is already finished")
-        changes = {"cancel_requested": True}
-        if value["state"] == "queued":
-            changes.update(state="cancelled", stage="Cancelled")
-        return service.db.update(job_id, **changes)
+            if value["state"] != "queued" or not waiting:
+                raise HTTPException(
+                    409, "Only resource-waiting or paused documents can be resumed"
+                )
+            return service.db.update(
+                job_id,
+                resources=service.db.settings().resources.model_dump(),
+                minimum_free_mb=service.db.settings().minimum_free_mb,
+                execution=None,
+                resource_retries=0,
+                resource_paused=False,
+                resource_pressure=None,
+                resource_adjustments={},
+                ram_required_mb=0,
+                disk_required_mb=0,
+                retry_at=0,
+                force_cpu=False,
+                fallback_reason=None,
+                stage="Queued to resume from checkpoints",
+            )
 
     @app.post("/api/jobs/{job_id}/retry")
     async def retry(request: Request, job_id: str):
-        value = get_job(job_id)
-        if value["state"] not in {"failed", "cancelled"}:
-            raise HTTPException(409, "Only failed/cancelled jobs can be retried")
-        source = Path(value["source"])
-        if not value.get("source_hash") and (
-            not source.exists() or fingerprint(source) != value["fingerprint"]
-        ):
-            raise HTTPException(
-                409, "Input changed; let the watcher ingest its new version"
-            )
         body = await request.json() if await request.body() else {}
-        if body:
-            key = body.get("profile") or service.db.settings().default_profile
-            profiles = service.db.profiles()
-            if key not in profiles:
-                raise HTTPException(422, "Unknown profile")
-            selected = Profile.model_validate(
-                body.get("profile_options") or profiles[key]
-            ).model_dump()
-            if selected != value["profile"] or key != value["profile_id"]:
-                if not source.exists() or fingerprint(source) != value["fingerprint"]:
-                    raise HTTPException(
-                        409,
-                        "Input changed or missing; cannot retry with different settings",
+        with service.queue_lock:
+            value = get_job(job_id)
+            if value["state"] not in {"failed", "cancelled"}:
+                raise HTTPException(409, "Only failed/cancelled jobs can be retried")
+            if job_id in service.processes:
+                raise HTTPException(409, "Worker is still stopping; try again shortly")
+            source = Path(value["source"])
+            if not value.get("source_hash") and (
+                not source.exists() or fingerprint(source) != value["fingerprint"]
+            ):
+                raise HTTPException(
+                    409, "Input changed; let the watcher ingest its new version"
+                )
+            if body:
+                key = body.get("profile") or service.db.settings().default_profile
+                profiles = service.db.profiles()
+                if key not in profiles:
+                    raise HTTPException(422, "Unknown profile")
+                selected = Profile.model_validate(
+                    body.get("profile_options") or profiles[key]
+                ).model_dump()
+                if selected != value["profile"] or key != value["profile_id"]:
+                    if (
+                        not source.exists()
+                        or fingerprint(source) != value["fingerprint"]
+                    ):
+                        raise HTTPException(
+                            409,
+                            "Input changed or missing; cannot retry with different settings",
+                        )
+                    new = service.db.enqueue(
+                        source,
+                        value["relative"],
+                        value["fingerprint"],
+                        key,
+                        reprocess=value.get("reprocess", False),
+                        profile_snapshot=selected,
+                        retry=True,
                     )
-                new = service.db.enqueue(
-                    source,
-                    value["relative"],
-                    value["fingerprint"],
-                    key,
-                    reprocess=value.get("reprocess", False),
-                    profile_snapshot=selected,
-                    retry=True,
-                )
-                if not new:
-                    raise HTTPException(409, "That source is already being processed")
-                service.db.update(
-                    job_id, state="superseded", stage="Retried with different settings"
-                )
-                return new
-        return service.db.update(
-            job_id,
-            state="queued",
-            stage="Queued for retry",
-            error=None,
-            cancel_requested=False,
-            resources=service.db.settings().resources.model_dump(),
-            force_cpu=False,
-            fallback_reason=None,
-            attempt=value["attempt"] + 1,
-        )
+                    if not new:
+                        raise HTTPException(
+                            409, "That source is already being processed"
+                        )
+                    service.db.update(
+                        job_id,
+                        state="superseded",
+                        stage="Retried with different settings",
+                    )
+                    return new
+            return service.db.update(
+                job_id,
+                state="queued",
+                stage="Queued for retry",
+                error=None,
+                cancel_requested=False,
+                resources=service.db.settings().resources.model_dump(),
+                force_cpu=False,
+                fallback_reason=None,
+                execution=None,
+                resource_retries=0,
+                resource_paused=False,
+                resource_pressure=None,
+                resource_adjustments={},
+                retry_at=0,
+                ram_required_mb=0,
+                disk_required_mb=0,
+                attempt=value["attempt"] + 1,
+            )
 
     @app.post("/api/jobs/{job_id}/reprocess")
     async def reprocess(request: Request, job_id: str):
-        value = get_job(job_id)
-        if value["state"] != "completed":
-            raise HTTPException(
-                409, "Reprocess uses a completed job's archived original"
-            )
         body = await request.json()
-        source = Path(value["archive"])
-        new = service.db.enqueue(
-            source,
-            value["relative"],
-            fingerprint(source),
-            body.get("profile"),
-            reprocess=True,
-            profile_snapshot=body.get("profile_options"),
-        )
-        if not new:
-            raise HTTPException(409, "That original is already being processed")
-        return new
+        with service.queue_lock:
+            value = get_job(job_id)
+            if value["state"] != "completed":
+                raise HTTPException(
+                    409, "Reprocess uses a completed job's archived original"
+                )
+            source = Path(value["archive"])
+            if not source.is_file():
+                raise HTTPException(
+                    409, "Archived original is missing; restore it before reprocessing"
+                )
+            new = service.db.enqueue(
+                source,
+                value["relative"],
+                fingerprint(source),
+                body.get("profile"),
+                reprocess=True,
+                profile_snapshot=body.get("profile_options"),
+            )
+            if not new:
+                raise HTTPException(409, "That original is already being processed")
+            return new
 
     @app.get("/api/jobs/{job_id}/log", response_class=Response)
     def log(job_id: str):
@@ -461,14 +527,28 @@ def create_app(paths: Paths | None = None, background=True):
                 await asyncio.to_thread(shutil.copyfile, temporary, pending)
                 with pending.open("r+b") as stream:
                     os.fsync(stream.fileno())
-                publish(pending, target)
-                job = service.db.enqueue(
-                    target,
-                    str(target.relative_to(paths.input)),
-                    fingerprint(target),
-                    profile,
-                    profile_snapshot=snapshot,
-                )
+                with service.queue_lock:
+                    # The watcher must not claim an upload with the default profile.
+                    if target.exists():
+                        target = target.with_name(
+                            target.stem + "__" + token[:8] + target.suffix
+                        )
+                        atomic_json(
+                            receipt,
+                            {
+                                "path": str(target),
+                                "profile": profile,
+                                "profile_snapshot": snapshot,
+                            },
+                        )
+                    publish(pending, target)
+                    job = service.db.enqueue(
+                        target,
+                        str(target.relative_to(paths.input)),
+                        fingerprint(target),
+                        profile,
+                        profile_snapshot=snapshot,
+                    )
                 if not job:
                     raise ValueError("Input already has an active job")
                 accepted.append(job)

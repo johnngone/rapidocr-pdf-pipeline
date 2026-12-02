@@ -197,6 +197,18 @@ class Engine:
             result = self.ocr(image)
         except Exception as error:
             if self.device == "gpu":
+                if any(
+                    term in str(error).lower()
+                    for term in (
+                        "failed to allocate memory",
+                        "out of memory",
+                        "cuda failure 2:",
+                    )
+                ):
+                    raise GPUError(
+                        "GPU memory allocation failed. Reduce OCR workers, concurrent GPU documents, or recognition batch size. "
+                        "A restrictive ONNX arena budget can also cause this; see the worker log."
+                    ) from error
                 raise GPUError(str(error)) from error
             raise
         if result.boxes is None or result.txts is None:

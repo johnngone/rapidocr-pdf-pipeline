@@ -25,8 +25,15 @@ class InputChanged(Exception):
 
 
 def _cancel(db, job_id):
-    if db.get(job_id)["cancel_requested"]:
+    job = db.get(job_id)
+    if job["cancel_requested"]:
         raise Cancelled("Cancelled by user")
+    if job.get("resource_pressure") and job["state"] not in {"publishing", "archiving"}:
+        from .resources import ResourcePressure
+
+        raise ResourcePressure(
+            job["resource_pressure"]["kind"], job["resource_pressure"]["message"]
+        )
 
 
 def _log(paths, job_id, message):
@@ -199,6 +206,16 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
                 )
                 try:
                     page.remove_rotation()
+                    from .resources import require_memory, page_memory_mb
+
+                    require_memory(
+                        page_memory_mb(
+                            page.rect.width,
+                            page.rect.height,
+                            max(profile.ocr_dpi, profile.output_dpi or 0),
+                        ),
+                        Resources.model_validate(job["execution"] or job["resources"]),
+                    )
                     existing = native_lines(page, include_hidden=True)
                     angle = 0.0
                     # Rebuilding already exercises the same RGB renderer at
@@ -280,7 +297,7 @@ def prepare_output(db, paths, job, profile, work, saved, update, stop):
         work / "preflight-draft.pdf",
         converted,
         profile,
-        workers=job["resources"]["compression_workers"],
+        workers=(job["execution"] or job["resources"])["compression_workers"],
         data=paths.data,
         job_id=job["id"],
         check=check,
@@ -303,7 +320,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     validate_job_paths(job, paths)
     profile, resources = (
         Profile.model_validate(job["profile"]),
-        Resources.model_validate(job["resources"]),
+        Resources.model_validate(job["execution"] or job["resources"]),
     )
     # Apply numerical library limits before importing the PDF/OCR stack.
     for name in (
@@ -377,8 +394,12 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         )
         for directory in write_roots:
             if shutil.disk_usage(directory).free < required:
-                raise OSError(
-                    f"Insufficient free space in {directory}; need at least {required // 1048576} MiB"
+                from .resources import ResourcePressure
+
+                raise ResourcePressure(
+                    "disk",
+                    f"Insufficient free space in {directory}; need at least {required // 1048576} MiB",
+                    required / 1048576,
                 )
         source_digest = sha256(source)
         snapshot.unlink(missing_ok=True)
@@ -402,7 +423,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     prepared = work / "prepared.json"
     if not prepared.exists() or not cleaned.exists():
         update(stage="Inspecting PDF and existing text")
-        prepare_pdf(snapshot, cleaned, profile, job["image_dpi"])
+        prepare_pdf(snapshot, cleaned, profile, job["image_dpi"], resources)
         atomic_json(
             prepared,
             {"source_hash": job["source_hash"], "cleaned_hash": sha256(cleaned)},
@@ -607,6 +628,8 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             "source_sha256": job["source_hash"],
             "profile": job["profile"],
             "requested_resources": job["resources"],
+            "execution_resources": job["execution"] or job["resources"],
+            "resource_events": job.get("resource_events", []),
             "actual_device": device,
             "fallback_reason": job.get("fallback_reason"),
             "units": "PDF points, top-left origin, one-based pages",
@@ -697,7 +720,40 @@ def main():
 
         job = db.get(args.job)
         _log(paths, args.job, traceback.format_exc())
-        if isinstance(error, GPUError) and job["resources"]["device"] == "auto":
+        from .resources import ResourcePressure, defer
+        import errno
+
+        pressure = error if isinstance(error, ResourcePressure) else None
+        if (
+            isinstance(error, MemoryError)
+            or isinstance(error, OSError)
+            and error.errno == errno.ENOMEM
+        ):
+            pressure = ResourcePressure(
+                "ram", "Memory allocation failed; reducing parallelism"
+            )
+        elif isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            pressure = ResourcePressure("disk", "Disk full; waiting for free space")
+        elif any(
+            term in str(error).lower()
+            for term in (
+                "memory allocation failed",
+                "failed to allocate memory",
+                "cannot allocate memory",
+                "std::bad_alloc",
+                "out of memory",
+            )
+        ):
+            pressure = ResourcePressure(
+                "gpu" if isinstance(error, GPUError) else "ram", str(error)
+            )
+        elif job.get("resource_pressure"):
+            pressure = ResourcePressure(
+                job["resource_pressure"]["kind"], job["resource_pressure"]["message"]
+            )
+        if pressure:
+            defer(db, args.job, pressure)
+        elif isinstance(error, GPUError) and job["resources"]["device"] == "auto":
             db.update(
                 args.job,
                 state="queued",
@@ -717,4 +773,7 @@ def main():
 
 
 if __name__ == "__main__":
+    from .runtime import prefer_worker_oom
+
+    prefer_worker_oom()
     main()

@@ -1,6 +1,7 @@
 """Bounded process work and crash-released slots shared by document workers."""
 
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from functools import lru_cache
 import multiprocessing
@@ -20,6 +21,9 @@ def bounded_map(
             check()
             yield function(item)
         return
+    from .resources import oom_kills
+
+    initial_ooms = oom_kills()
     pool = ProcessPoolExecutor(
         max_workers=workers,
         mp_context=multiprocessing.get_context("spawn"),
@@ -40,7 +44,7 @@ def bounded_map(
             done, pending = wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)
             for future in done:
                 yield future.result()
-    except BaseException:
+    except BaseException as error:
         # Python 3.12 has no public terminate_workers(). Include CUDA bridge
         # descendants; a cancelled job must not leave inference behind.
         import psutil
@@ -53,6 +57,13 @@ def bounded_map(
                 parent.kill()
             except psutil.Error:
                 pass
+        if isinstance(error, BrokenProcessPool) and oom_kills() > initial_ooms:
+            from .resources import ResourcePressure
+
+            raise ResourcePressure(
+                "ram",
+                "A page worker was killed by the memory limit; preserving completed pages",
+            ) from error
         raise
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
@@ -75,14 +86,18 @@ def worker_slot(data, kind, limit, job_id):
     directory = Path(data) / "worker-slots"
     directory.mkdir(exist_ok=True)
     while True:
-        job = db.get(job_id)
-        if job["cancel_requested"]:
-            from .worker import Cancelled
+        from .worker import _cancel
 
-            raise Cancelled("Cancelled by user")
+        _cancel(db, job_id)
         active = db.jobs({"staging", "processing", "verifying"}, limit=100000)
         capacity = min(
-            [limit, *[j["resources"].get(kind + "_workers", 1) for j in active]]
+            [
+                limit,
+                *[
+                    (j["execution"] or j["resources"])[kind + "_workers"]
+                    for j in active
+                ],
+            ]
         )
         for index in range(capacity):
             stream = (directory / f"{kind}-{index}.lock").open("a+b")

@@ -17,6 +17,7 @@ from watchdog.observers import Observer
 from .config import Paths, Profile
 from .db import ACTIVE, TERMINAL, Database
 from .files import contained, fingerprint, supported
+from . import resources as protection
 
 
 def gpu_metrics():
@@ -93,6 +94,7 @@ class Service:
         self._instance_lock = None
         self._next_cleanup = 0
         self._verified_models = None
+        self._resource_tick = 0
 
     def start(self):
         if not self.enabled:
@@ -121,6 +123,8 @@ class Service:
             raise RuntimeError("Another service already owns this data directory")
         # Recover only jobs owned by this single container/service instance.
         for job in self.db.jobs(ACTIVE, limit=100000):
+            if job.get("resource_paused") and not job["cancel_requested"]:
+                continue
             if job["cancel_requested"]:
                 self.db.update(job["id"], state="cancelled", stage="Cancelled")
             else:
@@ -251,6 +255,9 @@ class Service:
         while not self.stopping.wait(0.25):
             try:
                 settings = self.db.settings()
+                if time.monotonic() >= self._resource_tick:
+                    self._monitor_resources()
+                    self._resource_tick = time.monotonic() + 1
                 if time.monotonic() >= self._next_cleanup:
                     self._cleanup_previews()
                     self._next_cleanup = time.monotonic() + 3600
@@ -275,12 +282,25 @@ class Service:
                         if job["cancel_requested"] and job["state"] != "completed":
                             self.db.update(job_id, state="cancelled", stage="Cancelled")
                         elif job["state"] in ACTIVE and job["state"] != "queued":
-                            self.db.update(
-                                job_id,
-                                state="failed",
-                                stage="Worker exited",
-                                error=f"Worker exited with code {process.returncode}; inspect job log",
-                            )
+                            if job.get("resource_pressure", None) or (
+                                process.returncode == -9
+                                and protection.oom_kills() > job["oom_count"]
+                            ):
+                                protection.defer(
+                                    self.db,
+                                    job_id,
+                                    protection.ResourcePressure(
+                                        "ram",
+                                        "Worker stopped after memory pressure; preserving completed pages",
+                                    ),
+                                )
+                            else:
+                                self.db.update(
+                                    job_id,
+                                    state="failed",
+                                    stage="Worker exited",
+                                    error=f"Worker exited with code {process.returncode}; inspect job log",
+                                )
                 if not settings.paused and self.gpu["state"] != "checking":
                     from .engine import model_status
 
@@ -293,6 +313,61 @@ class Service:
                 self.loop_error = None
             except Exception as error:
                 self.loop_error = f"{type(error).__name__}: {error}"
+
+    def _monitor_resources(self):
+        limits, gpus, active = protection.capacity(), {}, []
+        for job_id, process in list(self.processes.items()):
+            if process.poll() is not None:
+                continue
+            job = self.db.get(job_id)
+            try:
+                parent = psutil.Process(process.pid)
+                tree = [parent, *parent.children(recursive=True)]
+                ram = sum(p.memory_info().rss for p in tree) / 1048576
+            except psutil.Error:
+                continue
+            gpu = 0
+            if job["actual_device"] == "gpu":
+                index = job["execution"]["gpu_device"]
+                if index not in gpus:
+                    gpus[index] = protection.gpu_capacity(index)
+                gpu = sum(gpus[index]["processes"].get(p.pid, 0) for p in tree)
+            self.db.update(job_id, ram_current_mb=ram, gpu_current_mb=gpu)
+            if job["state"] == "processing":
+                workers = job["execution"]["ocr_workers"]
+                self.db.observe_resources(
+                    protection.sample_key(job, job["actual_device"]),
+                    max(0, ram - 256) / workers,
+                    gpu / workers,
+                )
+            active.append(job)
+        if any(job.get("resource_pressure", None) for job in active):
+            return
+        for job in reversed(active):
+            if job["state"] not in {"staging", "processing", "verifying"}:
+                continue
+            resources = protection.Resources.model_validate(job["resources"])
+            kind = (
+                "ram"
+                if limits["ram_available_mb"] < protection.reserve_mb(resources, limits)
+                else None
+            )
+            if not kind and job["actual_device"] == "gpu":
+                gpu = gpus[job["execution"]["gpu_device"]]
+                if gpu["total_mb"] and gpu["available_mb"] < max(
+                    resources.gpu_reserve_mb, gpu["total_mb"] * 0.1
+                ):
+                    kind = "gpu"
+            if kind:
+                self.db.update(
+                    job["id"],
+                    resource_pressure={
+                        "kind": kind,
+                        "message": f"{kind.upper()} headroom exhausted; releasing workers and preserving checkpoints",
+                    },
+                    stage="Pausing for resource pressure",
+                )
+                break
 
     def _ingest_observed(self):
         with self.queue_lock:
@@ -331,7 +406,11 @@ class Service:
             ]
             if len(self.processes) >= min(limits):
                 break
-            if job["id"] in self.processes:
+            if (
+                job["id"] in self.processes
+                or job.get("resource_paused", False)
+                or job.get("retry_at", 0) > time.time()
+            ):
                 continue
             wanted = job["resources"]["device"]
             actual = (
@@ -341,6 +420,14 @@ class Service:
                     "gpu" if wanted == "gpu" or self.gpu["state"] == "ready" else "cpu"
                 )
             )
+            if wanted == "gpu" and self.gpu["state"] == "unavailable":
+                self.db.update(
+                    job["id"],
+                    state="failed",
+                    stage="GPU unavailable",
+                    error=self.gpu["message"],
+                )
+                continue
             gpu_limits = [
                 job["resources"]["gpu_concurrency"],
                 *[
@@ -353,11 +440,75 @@ class Service:
                 continue
             if wanted == "auto" and actual == "cpu" and not job.get("fallback_reason"):
                 job = self.db.update(job["id"], fallback_reason=self.gpu["message"])
+            active = [self.db.get(key) for key in self.processes]
+            limits = protection.capacity()
+            gpu = (
+                protection.gpu_capacity(job["resources"]["gpu_device"])
+                if actual == "gpu"
+                else {}
+            )
+            job["actual_device"] = actual
+            selected, reason = protection.plan(
+                job,
+                limits,
+                gpu,
+                active,
+                self.db.resource_sample(protection.sample_key(job, actual)),
+            )
+            if (
+                selected is None
+                and reason == "Waiting for GPU memory headroom"
+                and actual == "gpu"
+                and wanted == "auto"
+                and not any(j["actual_device"] == "gpu" for j in active)
+            ):
+                if gpu["available_mb"] >= gpu["total_mb"] - max(
+                    512, gpu["total_mb"] * 0.1
+                ):
+                    job["actual_device"], actual = "cpu", "cpu"
+                    selected, reason = protection.plan(
+                        job,
+                        limits,
+                        {},
+                        active,
+                        self.db.resource_sample(protection.sample_key(job, actual)),
+                    )
+                    job = self.db.update(
+                        job["id"],
+                        fallback_reason="GPU capacity below safe admission budget",
+                        force_cpu=True,
+                    )
+            if selected is None:
+                if job["stage"] != reason:
+                    self.db.update(job["id"], stage=reason)
+                continue
+            roots = {"output": self.paths.output, "originals": self.paths.originals}
+            directories = {
+                self.paths.data,
+                *[
+                    roots[r["destination"]]
+                    for kind, r in job["file_rules"].items()
+                    if kind != "originals" or not job["reprocess"]
+                ],
+            }
+            if any(
+                shutil.disk_usage(path).free / 1048576
+                < max(job["minimum_free_mb"], job.get("disk_required_mb", 0))
+                for path in directories
+            ):
+                if job["stage"] != "Waiting for disk space":
+                    self.db.update(job["id"], stage="Waiting for disk space")
+                continue
             self.db.update(
                 job["id"],
                 state="staging",
                 stage="Starting worker",
                 actual_device=actual,
+                **selected,
+                resource_pressure=None,
+                ram_current_mb=0,
+                gpu_current_mb=0,
+                oom_count=protection.oom_kills(),
             )
             env = os.environ.copy()
             env.update(
@@ -378,7 +529,7 @@ class Service:
                 "OPENBLAS_NUM_THREADS",
                 "NUMEXPR_NUM_THREADS",
             ):
-                env[name] = str(job["resources"]["cpu_threads"])
+                env[name] = str(selected["execution"]["cpu_threads"])
             stream = (self.paths.data / "logs" / f"{job['id']}.log").open(
                 "a", encoding="utf-8"
             )

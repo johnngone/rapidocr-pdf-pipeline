@@ -1,4 +1,4 @@
-"""Small shared-memory OCR bridge; CUDA dependencies live only in this env."""
+"""Pipe-based OCR bridge; CUDA dependencies live only in this env."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ import sys
 import queue
 import threading
 from pathlib import Path
-from multiprocessing import shared_memory
 
 import numpy as np
 
 from .config import Profile, Resources
 from .engine import Engine, GPUError
+from .runtime import ResourcePressure
 
 
 class GPUClient:
@@ -31,9 +31,7 @@ class GPUClient:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=None,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
+            bufsize=-1,
             env=environment,
         )
         self.messages = queue.Queue()
@@ -61,7 +59,7 @@ class GPUClient:
 
     def _send(self, value):
         try:
-            self.process.stdin.write(json.dumps(value) + "\n")
+            self.process.stdin.write((json.dumps(value) + "\n").encode("utf-8"))
             self.process.stdin.flush()
         except (BrokenPipeError, OSError) as error:
             raise GPUError("GPU worker exited; inspect the job log") from error
@@ -77,21 +75,23 @@ class GPUClient:
             raise GPUError("GPU worker exited without a result; inspect the job log")
         value = json.loads(line)
         if "error" in value:
+            if value.get("resource_kind"):
+                raise ResourcePressure(value["resource_kind"], value["error"])
             raise GPUError(value["error"])
         return value
 
     def recognize(self, image):
         image = np.ascontiguousarray(image)
-        block = shared_memory.SharedMemory(create=True, size=image.nbytes)
+        # Send through the pipe: Docker's small /dev/shm must never limit OCR.
+        self._send({"shape": image.shape, "dtype": str(image.dtype)})
         try:
-            np.ndarray(image.shape, dtype=image.dtype, buffer=block.buf)[:] = image
-            self._send(
-                {"name": block.name, "shape": image.shape, "dtype": str(image.dtype)}
-            )
-            return self._receive()["lines"]
-        finally:
-            block.close()
-            block.unlink()
+            self.process.stdin.write(memoryview(image).cast("B"))
+            self.process.stdin.flush()
+        except (BrokenPipeError, OSError) as error:
+            raise GPUError(
+                "GPU worker exited while receiving a page; inspect the job log"
+            ) from error
+        return self._receive()["lines"]
 
     def close(self):
         if self.process.poll() is None:
@@ -103,6 +103,17 @@ class GPUClient:
                 self.process.wait()
 
 
+def read_image(stream, value):
+    image = np.empty(tuple(value["shape"]), dtype=value["dtype"])
+    remaining = memoryview(image).cast("B")
+    while remaining:
+        count = stream.readinto(remaining)
+        if not count:
+            raise EOFError("Page transfer interrupted")
+        remaining = remaining[count:]
+    return image
+
+
 def main():
     wire = sys.stdout
     sys.stdout = sys.stderr
@@ -112,7 +123,8 @@ def main():
         wire.flush()
 
     try:
-        value = json.loads(sys.stdin.readline())
+        reader = sys.stdin.buffer
+        value = json.loads(reader.readline())
         resources = Resources.model_validate(value["resources"])
         for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
             os.environ[name] = str(resources.cpu_threads)
@@ -125,34 +137,27 @@ def main():
             "gpu",
         )
         send({"metadata": engine.metadata})
-        for line in sys.stdin:
+        for line in reader:
             value = json.loads(line)
             if value.get("stop"):
                 break
-            block = (
-                shared_memory.SharedMemory(
-                    name=value["name"], create=False, track=False
-                )
-                if sys.version_info >= (3, 13)
-                else shared_memory.SharedMemory(name=value["name"], create=False)
-            )
-            try:
-                image = np.ndarray(
-                    value["shape"], dtype=value["dtype"], buffer=block.buf
-                )
-                send({"lines": engine.recognize(image)})
-            finally:
-                block.close()
-                # On Linux Python <=3.12, this independent process must not
-                # unlink shared memory owned by the document worker on exit.
-                if os.name != "nt" and sys.version_info < (3, 13):
-                    from multiprocessing import resource_tracker
-
-                    resource_tracker.unregister(block._name, "shared_memory")
+            image = read_image(reader, value)
+            send({"lines": engine.recognize(image)})
     except Exception as error:
-        send({"error": f"{type(error).__name__}: {error}"})
+        import traceback
+
+        traceback.print_exc(file=sys.stderr)
+        send(
+            {
+                "error": f"{type(error).__name__}: {error}",
+                "resource_kind": "ram" if isinstance(error, MemoryError) else None,
+            }
+        )
         raise SystemExit(75)
 
 
 if __name__ == "__main__":
+    from .runtime import prefer_worker_oom
+
+    prefer_worker_oom()
     main()
