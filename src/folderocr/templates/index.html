@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RapidOCR PDF Pipeline</title>
   {% include 'icons.html' %}
-  <link rel="stylesheet" href="/static/app.css">
-  <script defer src="/static/app.js"></script>
+  <link rel="stylesheet" href="/static/app.css?v={{ request.app.version }}">
+  <script defer src="/static/app.js?v={{ request.app.version }}"></script>
 </head>
 <body data-view="{{ view }}">
 {% include 'header.html' %}
@@ -69,7 +69,7 @@
   {% else %}
   <form id="settings-form">
     <section><h2>Queue</h2><div id="settings-fields" class="fields"></div></section>
-    <section><h2>Resources</h2><div id="resource-fields" class="fields"></div></section>
+    <section><h2>Resources</h2><div id="resource-fields"></div></section>
     {% include 'naming.html' %}
     <button>Save settings</button>
   </form>

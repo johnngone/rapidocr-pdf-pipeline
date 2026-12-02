@@ -113,10 +113,10 @@ const labels = {
   jpeg2000_ratio: "JPEG 2000 compression ratio",
   deskew_angle: "Deskew angle (°)",
   cpu_threads: "CPU threads per OCR worker",
-  ocr_workers: "OCR workers",
-  compression_workers: "Compression workers",
-  concurrency: "Concurrent documents",
-  gpu_concurrency: "Concurrent GPU documents",
+  ocr_workers: "OCR page workers",
+  compression_workers: "Image compression workers",
+  concurrency: "Active documents (total)",
+  gpu_concurrency: "Active GPU documents (within total)",
   gpu_device: "GPU device index",
   recognition_batch: "Recognition batch size",
   gpu_memory_mb: "ONNX arena budget (MiB)",
@@ -127,10 +127,21 @@ const labels = {
   minimum_free_mb: "Minimum free disk space (MiB)",
 };
 const help = {
+  concurrency: "Maximum active documents in total, including CPU and GPU jobs. Each document can process multiple pages using the shared OCR and compression worker limits. Higher = more simultaneous documents, CPU and memory use; does not increase page worker limits.",
+  gpu_concurrency: "Maximum active GPU documents within the total active document limit. Total 2 and GPU 1 allows at most two documents, with at most one using GPU. Does not choose the number of OCR page workers or GPUs. Applies when GPU execution is available.",
+  device: "Auto uses GPU after a successful self-test and falls back to CPU if unavailable. CPU uses CPU only. GPU requires working GPU execution and reports failure if unavailable.",
+  gpu_device: "Zero-based GPU index: 0 is the first GPU. Used for GPU OCR; does not select how many GPUs to use.",
+  recognition_batch: "Text-line crops recognized together per OCR worker. Higher may improve throughput but uses more memory; it does not increase page workers.",
+  gpu_memory_mb: "ONNX Runtime GPU memory-arena budget per inference session. Higher allows a larger arena; this is not a hard limit on total GPU memory. Multiple workers and model sessions use additional memory.",
+  stable_seconds: "Wait until a file has stopped changing for this many seconds before queuing it. Higher = longer wait, with more protection against ingesting unfinished copies.",
+  reconcile_seconds: "Interval between full input-folder scans to catch missed filesystem events. File events still detect new files immediately. Lower = quicker recovery from missed events, with more filesystem activity.",
+  max_upload_mb: "Maximum size of each dashboard upload in MiB. Does not limit files copied directly into the input folder.",
+  minimum_free_mb: "Minimum free disk space required for processing. Larger temporary-space checks may also apply based on input size.",
+  paused: "Pause ingestion and starting new documents. Active documents continue processing.",
   ocr_workers:
     "Maximum active OCR page workers across all documents, from 1 to 16. Each process loads its own models and takes the next available page. Higher = potentially faster single documents, with more CPU and RAM use. Queued jobs keep their resource snapshot; the lowest active job limit applies.",
   compression_workers:
-    "Maximum concurrent image encoders across all documents, from 1 to 16. Compresses unique image objects during preflight; shared images stay shared. The verified result is reused after OCR. Higher can speed JPEG 2000 but increases CPU and RAM use.",
+    "Maximum concurrent image encoders across all documents, from 1 to 16. Compresses unique image objects alongside OCR; shared images stay shared. Higher can speed JPEG 2000 but increases CPU and RAM use.",
   cpu_threads:
     "CPU inference threads per OCR worker. Approximate inference workload = OCR workers multiplied by threads; compression workers use additional CPU. More threads do not guarantee more speed. GPU workers also use CPU for page preparation.",
   model:
@@ -521,7 +532,18 @@ function setupProfiles() {
 function setupSettings() {
   const { default_profile, image_dpi, ...global } = state.settings;
   formFields($("#settings-fields"), global);
-  formFields($("#resource-fields"), state.settings.resources);
+  const resources = $("#resource-fields");
+  resources.replaceChildren();
+  for (const [title, keys] of Object.entries({
+    Documents: ["device", "concurrency", "gpu_concurrency"],
+    "Page workers": ["ocr_workers", "cpu_threads", "compression_workers"],
+    GPU: ["gpu_device", "recognition_batch", "gpu_memory_mb"],
+  })) {
+    const group = el("fieldset"), fields = el("div", undefined, "fields");
+    group.append(el("legend", title), fields);
+    formFields(fields, Object.fromEntries(keys.map(key => [key, state.settings.resources[key]])));
+    resources.append(group);
+  }
   renderFileRules(state.settings.files, false);
   queueNamingPreview();
   $("#settings-form").onsubmit = async (e) => {
