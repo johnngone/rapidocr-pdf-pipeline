@@ -14,7 +14,7 @@ concurrency:
   group: checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 jobs:
-  test:
+  plan:
     runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.plan.outputs.run }}
@@ -26,39 +26,39 @@ jobs:
       - name: Plan checks
         id: plan
         run: python tools/ci_plan.py
+  test:
+    name: Application checks
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        if: steps.plan.outputs.run == 'true'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements/*.txt
-      - if: steps.plan.outputs.run == 'true'
-        run: python -m pip install -r requirements/cpu.txt -r requirements/test.txt
-      - if: steps.plan.outputs.run == 'true'
-        run: python -m pip install --no-deps -e .
-      - if: steps.plan.outputs.run == 'true'
-        run: python tools/privacy_check.py
-      - if: steps.plan.outputs.run == 'true'
-        run: ruff check src/folderocr tests tools --exclude src/folderocr/vendor
+      - run: python -m pip install -r requirements/cpu.txt -r requirements/test.txt
+      - run: python -m pip install --no-deps -e .
+      - run: python tools/privacy_check.py
+      - run: ruff check src/folderocr tests tools --exclude src/folderocr/vendor
       - uses: actions/cache@v4
-        if: steps.plan.outputs.run == 'true'
         with:
           path: .models
           key: models-${{ hashFiles('src/folderocr/models/manifest.json') }}
-      - if: steps.plan.outputs.run == 'true'
-        run: python tools/prepare_models.py
-      - if: steps.plan.outputs.run == 'true'
-        run: python -m pytest -q --basetemp artifacts/pytest
+      - run: python tools/prepare_models.py
+      - run: python -m pytest -q --basetemp artifacts/pytest
       - name: Desktop and mobile browser checks
-        if: steps.plan.outputs.run == 'true'
         env:
           OCR_BROWSER: /usr/bin/google-chrome
         run: python tools/browser_check.py
   container:
-    needs: test
-    if: needs.test.outputs.run == 'true'
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
       packages: write
     steps:
@@ -73,7 +73,7 @@ jobs:
       - name: Refuse to replace a published version
         if: inputs.publish
         env:
-          VERSION: ${{ needs.test.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           if docker manifest inspect "ghcr.io/johnngone/rapidocr-pdf-pipeline:$VERSION" >/dev/null 2>&1; then
             echo 'This version already exists; increment the version.' >&2
@@ -98,7 +98,7 @@ jobs:
           tags: rapidocr-pdf-pipeline:test
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ needs.test.outputs.version }}
+            VERSION=${{ needs.plan.outputs.version }}
             REVISION=${{ github.sha }}
           provenance: false
           cache-from: |
@@ -110,6 +110,11 @@ jobs:
           chmod 777 folders/{input,output,originals,data}
           docker run -d --name ocr -p 8080:8080 -v "$PWD/folders/input:/input" -v "$PWD/folders/output:/output" -v "$PWD/folders/originals:/originals" -v "$PWD/folders/data:/data" rapidocr-pdf-pipeline:test
           python tools/container_check.py
+      - name: Require application checks to pass
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/wait_for_checks.py
       - name: Publish tested image
         if: inputs.publish
         uses: docker/build-push-action@v6
@@ -121,7 +126,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ needs.test.outputs.version }}
+            VERSION=${{ needs.plan.outputs.version }}
             REVISION=${{ github.sha }}
           provenance: mode=min
           sbom: true
@@ -150,7 +155,7 @@ jobs:
           outputs: type=cacheonly
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ needs.test.outputs.version }}
+            VERSION=${{ needs.plan.outputs.version }}
             REVISION=${{ github.sha }}
           provenance: false
           cache-to: type=registry,ref=ghcr.io/johnngone/rapidocr-pdf-pipeline:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
