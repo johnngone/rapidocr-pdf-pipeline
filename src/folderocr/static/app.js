@@ -761,6 +761,8 @@ function renderJobs(jobs) {
         `${j.stage} · ${j.completed_pages}/${j.total_pages || "?"} pages · ${time(elapsed)}${rate ? ` · ${rate.toFixed(1)} ${ocrRate ? "OCR " : ""}pages/min` : ""}${eta}`,
       ),
     );
+    if (document.body.dataset.view === "history" && j.finished)
+      card.append(el("p", `Finished: ${new Date(j.finished * 1000).toLocaleString()}`));
     if (document.body.dataset.view === "history" && j.state === "completed" && Number.isFinite(j.output_bytes))
       card.append(el("p", `PDF size: ${fileSize(j.output_bytes)}`));
     if (j.state === "processing" && j.compression_state)
@@ -774,7 +776,7 @@ function renderJobs(jobs) {
       p,
       el(
         "div",
-        `${j.profile.name}${Object.keys(j.profile_changes || {}).length ? " - modified" : ""} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${j.resources.ocr_workers || 1} OCR workers, ${j.resources.cpu_threads} threads each, ${j.resources.compression_workers || 1} compression workers` +
+        `${j.profile.name}${Object.keys(j.profile_changes || {}).length ? " - modified" : ""} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${j.resources.ocr_workers} OCR workers, ${j.resources.cpu_threads} threads each, ${j.resources.compression_workers} compression workers` +
           (j.runtime?.providers
             ? ` · ${[...new Set(j.runtime.providers.flat())].join(", ")}`
             : ""),

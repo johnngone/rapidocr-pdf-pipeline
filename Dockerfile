@@ -29,7 +29,7 @@ RUN chmod 755 /usr/local/bin/entrypoint
 FROM application AS runtime
 COPY --link --from=gpu /opt/gpu /opt/gpu
 COPY --link --from=models /opt/models /opt/models
-ARG VERSION=0.5.7
+ARG VERSION=0.5.8
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="RapidOCR PDF Pipeline" \
       org.opencontainers.image.source="https://github.com/johnngone/rapidocr-pdf-pipeline" \

@@ -186,39 +186,6 @@ def test_cross_role_concurrent_reservations(paths, db):
     assert db.reserve(job["id"], paths.output, paths.originals) == reserved
 
 
-def test_legacy_jobs_and_backup(paths, db):
-    source = make_pdf(paths.input / "legacy.pdf")
-    job = db.enqueue(source, source.name, fingerprint(source))
-    with db.connection(True) as con:
-        body = dict(job)
-        body.pop("file_rules")
-        body.pop("naming_context")
-        con.execute("UPDATE jobs SET body=? WHERE id=?", (json.dumps(body), job["id"]))
-    settings = db.settings()
-    settings.files.ocr.filename = "new_{name}"
-    db.save_settings(settings)
-    reserved = db.reserve(job["id"], paths.output, paths.originals)
-    assert Path(reserved["outputs"]["pdf"]).name == "legacy.pdf"
-    # Migrate claims without renaming a legacy reservation or reviving defaults.
-    with db.connection(True) as con:
-        con.execute("DELETE FROM artifact_paths")
-        con.execute("PRAGMA user_version=1")
-    reopened = Database(db.path)
-    assert reopened.reserve(job["id"], paths.output, paths.originals) == reserved
-    with reopened.connection() as con:
-        assert con.execute("SELECT count(*) FROM artifact_paths").fetchone()[0] == 4
-    config = reopened.export_config()
-    config["settings"].pop("files")
-    for profile in config["profiles"].values():
-        profile.pop("files")
-    reopened.import_config(config)
-    assert reopened.settings().files == FileRules()
-    assert all(
-        profile["files"] == {"ocr": None, "originals": None}
-        for profile in reopened.profiles().values()
-    )
-
-
 def test_preview_and_symlinks(paths, db):
     with TestClient(create_app(paths, background=False)) as client:
         body = {

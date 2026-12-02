@@ -131,7 +131,7 @@ def test_archive_failure_retry_without_ocr(paths, db, monkeypatch):
     assert db.get(j["id"])["state"] == "completed" and FakeEngine.calls == calls
 
 
-def test_legacy_checkpoint_resume_and_cancel(paths, db):
+def test_checkpoint_resume_and_cancel(paths, db):
     class Interrupt(FakeEngine):
         count = 0
 
@@ -142,14 +142,7 @@ def test_legacy_checkpoint_resume_and_cancel(paths, db):
             return super().recognize(image)
 
     j = enqueue(paths, db, image=True, pages=2)
-    db.update(
-        j["id"],
-        resources={
-            key: value
-            for key, value in j["resources"].items()
-            if key not in {"ocr_workers", "compression_workers"}
-        },
-    )
+    db.update(j["id"], resources={**j["resources"], "ocr_workers": 1})
     with pytest.raises(RuntimeError):
         process_job(j["id"], paths, engine_factory=Interrupt)
     assert db.get(j["id"])["completed_pages"] == 1
@@ -320,21 +313,6 @@ def test_upload_profile_edits_do_not_change_global_resources(paths, db):
             response.status_code == 422 and not (paths.input / "invalid.pdf").exists()
         )
         assert db.settings().resources.cpu_threads == 3
-
-
-def test_legacy_profile_keeps_global_image_dpi(paths, db):
-    settings = db.settings()
-    settings.image_dpi = 240
-    db.save_settings(settings)
-    profile = db.profiles()["small-standard"]
-    del profile["image_dpi"]
-    with db.connection(True) as connection:
-        connection.execute(
-            "UPDATE profiles SET body=? WHERE id=?",
-            (json.dumps(profile), "small-standard"),
-        )
-    job = enqueue(paths, db)
-    assert job["image_dpi"] == 240 and job["profile"]["image_dpi"] is None
 
 
 def test_upload_receipt_recovers_unsaved_profile(paths, db):
@@ -623,3 +601,19 @@ def test_retry_selected_profile_and_record_modifications(paths, db):
         assert response.status_code == 200
         assert response.json()["id"] == retried["id"]
         assert response.json()["profile_changes"] == retried["profile_changes"]
+
+
+def test_history_orders_by_finish_and_retry_clears_finish(paths, db):
+    first = enqueue(paths, db)
+    source = make_pdf(paths.input / "second.pdf")
+    second = db.enqueue(source, source.name, fingerprint(source))
+    db.update(second["id"], state="completed", finished=100)
+    db.update(first["id"], state="failed", finished=200)
+    assert [job["id"] for job in db.jobs({"completed", "failed"})] == [
+        first["id"],
+        second["id"],
+    ]
+    db.update(first["id"], state="queued")
+    assert "finished" not in db.get(first["id"])
+    db.update(first["id"], state="cancelled")
+    assert db.get(first["id"])["finished"] > 200

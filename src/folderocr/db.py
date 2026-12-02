@@ -7,7 +7,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .config import Profile, Settings, FileRules, builtin_profiles
+from .config import Profile, Settings, builtin_profiles
 from .naming import context_for, effective_rules, destinations
 
 TERMINAL = {"completed", "failed", "cancelled", "superseded"}
@@ -54,20 +54,6 @@ class Database:
                         for key, value in builtin_profiles().items()
                     ],
                 )
-            if con.execute("PRAGMA user_version").fetchone()[0] < 2:
-                for row in con.execute("SELECT id,body FROM jobs"):
-                    job = json.loads(row[1])
-                    paths = list(job.get("outputs", {}).values())
-                    if job.get("archive") and not job.get("reprocess"):
-                        paths.append(job["archive"])
-                    con.executemany(
-                        "INSERT OR IGNORE INTO artifact_paths VALUES(?,?)",
-                        [
-                            (str(Path(path).absolute()).casefold(), row[0])
-                            for path in paths
-                        ],
-                    )
-                con.execute("PRAGMA user_version=2")
 
     @contextmanager
     def connection(self, write=False):
@@ -173,9 +159,13 @@ class Database:
         with self.connection() as con:
             if states:
                 marks = ",".join("?" * len(states))
-                order = "DESC" if set(states).issubset(TERMINAL) else "ASC"
+                order = (
+                    "json_extract(body, '$.finished') DESC, id DESC"
+                    if set(states).issubset(TERMINAL)
+                    else "created ASC"
+                )
                 rows = con.execute(
-                    f"SELECT body FROM jobs WHERE state IN ({marks}) ORDER BY created {order} LIMIT ?",
+                    f"SELECT body FROM jobs WHERE state IN ({marks}) ORDER BY {order} LIMIT ?",
                     (*states, limit),
                 )
             else:
@@ -275,8 +265,13 @@ class Database:
             if not row:
                 raise KeyError(job_id)
             job = json.loads(row[0])
+            previous_state = job["state"]
             job.update(changes)
             job["updated"] = time.time()
+            if job["state"] in TERMINAL and previous_state != job["state"]:
+                job["finished"] = changes.get("finished", job["updated"])
+            elif job["state"] not in TERMINAL:
+                job.pop("finished", None)
             con.execute(
                 "UPDATE jobs SET state=?,updated=?,body=? WHERE id=?",
                 (job["state"], job["updated"], json.dumps(job), job_id),
@@ -295,17 +290,8 @@ class Database:
             job = json.loads(row[0])
             if row[1]:
                 return job
-            rules = job.get("file_rules", FileRules().model_dump())
-            context = job.get("naming_context")
-            if context is None:
-                from datetime import datetime
-
-                context = context_for(
-                    job["relative"],
-                    job["profile"]["name"],
-                    job_id,
-                    datetime.fromtimestamp(job["created"]).astimezone().isoformat(),
-                )
+            rules = job["file_rules"]
+            context = job["naming_context"]
             for suffix in ("", "__" + job_id[:8], "__" + job_id):
                 paths = destinations(
                     rules,

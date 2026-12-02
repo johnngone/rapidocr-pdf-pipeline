@@ -126,7 +126,7 @@ def destinations(
         name = render(rule["filename"], context) + suffix
         root = roots[rule["destination"]]
         extension = Path(relative).suffix
-        if kind == "originals" and rule.get("compress_7z"):
+        if kind == "originals" and rule["compress_7z"]:
             extension += ".7z"
         extensions = (
             {"original": extension}
@@ -138,9 +138,9 @@ def destinations(
             }
         )
         if kind == "ocr":
-            if not rule.get("save_text", True):
+            if not rule["save_text"]:
                 extensions.pop("text")
-            if not rule.get("save_json", True):
+            if not rule["save_json"]:
                 extensions.pop("json")
         for artifact, ext in extensions.items():
             if len((name + ext).encode("utf-8")) > 255:

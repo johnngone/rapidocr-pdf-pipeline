@@ -40,14 +40,10 @@ def archive_job(db, paths, job_id, work):
     db.update(job_id, state="archiving", stage="Archiving original", error=None)
     snapshot = work / (
         "source"
-        + Path(
-            job["relative"] if job.get("source_is_7z") else job["source"]
-        ).suffix.lower()
+        + Path(job["relative"] if job["source_is_7z"] else job["source"]).suffix.lower()
     )
     archive = Path(job["archive"])
-    compressed = (
-        job.get("file_rules", {}).get("originals", {}).get("compress_7z", False)
-    )
+    compressed = job["file_rules"]["originals"]["compress_7z"]
     if not job["reprocess"]:
         payload = snapshot
         if compressed:
@@ -56,7 +52,7 @@ def archive_job(db, paths, job_id, work):
             payload = prepare(
                 snapshot,
                 work / "original.7z",
-                job["file_rules"]["originals"].get("compression_level", 5),
+                job["file_rules"]["originals"]["compression_level"],
                 job["source_hash"],
                 member_name=Path(job["relative"]).name,
             )
@@ -80,7 +76,7 @@ def archive_job(db, paths, job_id, work):
                     "Input changed while processing; its newer version was left in the input folder"
                 )
                 db.update(job_id, warnings=warnings)
-    elif job.get("source_is_7z"):
+    elif job["source_is_7z"]:
         from .archives import verify
 
         verify(archive, job["source_hash"])
@@ -137,7 +133,7 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
         validate_image_processing,
     )
 
-    if job.get("file_rules", {}).get("originals", {}).get("compress_7z"):
+    if job["file_rules"]["originals"]["compress_7z"]:
         from .archives import executable
 
         executable()
@@ -178,9 +174,7 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
     draft = work / "preflight-draft.pdf"
     if receipt.exists():
         saved = json.loads(receipt.read_text(encoding="utf-8"))
-        old_stamp = dict(saved.get("stamp", {}))
-        old_stamp["version"] = 3
-        if saved.get("stamp", {}).get("version") in {2, 3} and old_stamp == stamp:
+        if saved["stamp"] == stamp:
             if converted.exists() and saved.get("pdf_sha256") == sha256(converted):
                 return saved
             if draft.exists() and saved.get("draft_sha256") == sha256(draft):
@@ -286,7 +280,7 @@ def prepare_output(db, paths, job, profile, work, saved, update, stop):
         work / "preflight-draft.pdf",
         converted,
         profile,
-        workers=job["resources"].get("compression_workers", 1),
+        workers=job["resources"]["compression_workers"],
         data=paths.data,
         job_id=job["id"],
         check=check,
@@ -309,9 +303,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     validate_job_paths(job, paths)
     profile, resources = (
         Profile.model_validate(job["profile"]),
-        Resources.model_validate(
-            {"ocr_workers": 1, "compression_workers": 1, **job["resources"]}
-        ),
+        Resources.model_validate(job["resources"]),
     )
     # Apply numerical library limits before importing the PDF/OCR stack.
     for name in (
@@ -365,9 +357,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     )
     snapshot = work / (
         "source"
-        + Path(
-            job["relative"] if job.get("source_is_7z") else job["source"]
-        ).suffix.lower()
+        + Path(job["relative"] if job["source_is_7z"] else job["source"]).suffix.lower()
     )
     if (
         not snapshot.exists()
@@ -380,14 +370,11 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         required = max(job["minimum_free_mb"] * 1024 * 1024, source.stat().st_size * 4)
         roots = {"output": paths.output, "originals": paths.originals}
         write_roots = {paths.data}
-        if job.get("file_rules"):
-            write_roots.update(
-                roots[rule["destination"]]
-                for kind, rule in job["file_rules"].items()
-                if kind != "originals" or not job["reprocess"]
-            )
-        else:
-            write_roots.update(roots.values())
+        write_roots.update(
+            roots[rule["destination"]]
+            for kind, rule in job["file_rules"].items()
+            if kind != "originals" or not job["reprocess"]
+        )
         for directory in write_roots:
             if shutil.disk_usage(directory).free < required:
                 raise OSError(
@@ -395,7 +382,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
                 )
         source_digest = sha256(source)
         snapshot.unlink(missing_ok=True)
-        if job.get("source_is_7z"):
+        if job["source_is_7z"]:
             from .archives import extract
 
             extract(source, snapshot, lambda: _cancel(db, job_id))
@@ -428,9 +415,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         ):
             raise IOError("Prepared input checkpoint failed integrity verification")
     prepared_output = preflight_job(db, paths, job, cleaned, profile, work, update)
-    base_hash = prepared_output.get(
-        "ocr_base_sha256", prepared_output.get("pdf_sha256")
-    )
+    base_hash = prepared_output["ocr_base_sha256"]
     doc = None
     total = len(prepared_output["angles"])
     update(state="processing", stage="Preparing OCR workers", total_pages=total)
@@ -481,9 +466,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     )
 
     original_archive = None
-    if not job["reprocess"] and job.get("file_rules", {}).get("originals", {}).get(
-        "compress_7z"
-    ):
+    if not job["reprocess"] and job["file_rules"]["originals"]["compress_7z"]:
         from .archives import prepare
 
         def archive_check():
@@ -495,7 +478,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             prepare,
             snapshot,
             work / "original.7z",
-            job["file_rules"]["originals"].get("compression_level", 5),
+            job["file_rules"]["originals"]["compression_level"],
             job["source_hash"],
             archive_check,
             Path(job["relative"]).name,
