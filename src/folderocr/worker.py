@@ -427,6 +427,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
                 engine_factory,
                 job_id,
             )
+            update(ocr_started_at=time.time(), ocr_initial_pages=len(records))
             worker_count = min(resources.ocr_workers, len(pending))
             if worker_count == 1:
                 processor = PageProcessor(*args)

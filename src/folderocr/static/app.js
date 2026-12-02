@@ -703,16 +703,23 @@ function renderJobs(jobs) {
       ].includes(j.state)
     )
       elapsed += Math.max(0, Date.now() / 1000 - j.active_tick);
-    let rate =
-      j.completed_pages && elapsed ? (j.completed_pages / elapsed) * 60 : 0;
+    const ocrRate = j.state === "processing" && j.ocr_started_at;
+    const measuredPages = ocrRate
+      ? Math.max(0, j.completed_pages - (j.ocr_initial_pages || 0))
+      : j.completed_pages;
+    const measuredSeconds = ocrRate
+      ? Math.max(0, Date.now() / 1000 - j.ocr_started_at)
+      : elapsed;
+    let rate = measuredPages && measuredSeconds
+      ? (measuredPages / measuredSeconds) * 60 : 0;
     let eta =
-      j.completed_pages >= 3 && rate && j.total_pages > j.completed_pages
+      measuredPages >= 3 && rate && j.total_pages > j.completed_pages
         ? ` · ETA ${time(((j.total_pages - j.completed_pages) / rate) * 60)}`
         : "";
     card.append(
       el(
         "p",
-        `${j.stage} · ${j.completed_pages}/${j.total_pages || "?"} pages · ${time(elapsed)}${rate ? ` · ${rate.toFixed(1)} pages/min` : ""}${eta}`,
+        `${j.stage} · ${j.completed_pages}/${j.total_pages || "?"} pages · ${time(elapsed)}${rate ? ` · ${rate.toFixed(1)} ${ocrRate ? "OCR " : ""}pages/min` : ""}${eta}`,
       ),
     );
     let p = el("progress");

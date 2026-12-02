@@ -27,6 +27,25 @@ def model_status(directory: Path, verify=False):
     return checks
 
 
+def cuda_convolution_algorithm(device):
+    """Avoid cuDNN's expensive heuristic path on pre-Volta GPUs."""
+    import ctypes
+    import os
+
+    try:
+        driver = ctypes.CDLL("nvcuda.dll" if os.name == "nt" else "libcuda.so.1")
+        ordinal, major, minor = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        if driver.cuInit(0) or driver.cuDeviceGet(ctypes.byref(ordinal), device):
+            return "HEURISTIC"
+        if driver.cuDeviceComputeCapability(
+            ctypes.byref(major), ctypes.byref(minor), ordinal
+        ):
+            return "HEURISTIC"
+        return "DEFAULT" if major.value < 7 else "HEURISTIC"
+    except (OSError, AttributeError):
+        return "HEURISTIC"
+
+
 class Engine:
     def __init__(
         self, profile: Profile, resources: Resources, models: Path, device: str
@@ -88,8 +107,15 @@ class Engine:
             "EngineConfig.onnxruntime.inter_op_num_threads": 1,
             "EngineConfig.onnxruntime.use_cuda": device == "gpu",
         }
+        convolution_algorithm = None
         if device == "gpu":
             import onnxruntime as ort
+
+            convolution_algorithm = cuda_convolution_algorithm(resources.gpu_device)
+            if convolution_algorithm == "DEFAULT":
+                # cuDNN emits an expected warning per convolution/shape for
+                # this compatibility path. Keep errors, not thousands of repeats.
+                ort.set_default_logger_severity(3)
 
             if "CUDAExecutionProvider" not in ort.get_available_providers():
                 raise GPUError(
@@ -101,7 +127,7 @@ class Engine:
                     "EngineConfig.onnxruntime.cuda_ep_cfg.gpu_mem_limit": resources.gpu_memory_mb
                     * 1024
                     * 1024,
-                    "EngineConfig.onnxruntime.cuda_ep_cfg.cudnn_conv_algo_search": "HEURISTIC",
+                    "EngineConfig.onnxruntime.cuda_ep_cfg.cudnn_conv_algo_search": convolution_algorithm,
                     "EngineConfig.onnxruntime.cuda_ep_cfg.cudnn_conv_use_max_workspace": "0",
                 }
             )
@@ -139,6 +165,7 @@ class Engine:
             ),
             "device": device,
             "providers": self.providers,
+            "cuda_convolution_algorithm": convolution_algorithm,
             "models": {name: manifest[name]["sha256"] for name in names},
         }
 
