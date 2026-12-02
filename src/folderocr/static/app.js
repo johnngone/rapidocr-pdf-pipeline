@@ -855,9 +855,48 @@ async function refresh() {
     refreshing = false;
   }
 }
+function setupClear(button, history) {
+  if (!button) return;
+  const label = button.textContent;
+  let timer, expires = 0;
+  const reset = () => {
+    clearInterval(timer);
+    expires = 0;
+    button.textContent = label;
+    button.classList.remove("confirming");
+  };
+  button.onclick = async () => {
+    if (Date.now() >= expires) {
+      reset();
+      expires = Date.now() + 2000;
+      button.classList.add("confirming");
+      const tick = () => {
+        if (Date.now() >= expires) return reset();
+        button.textContent = `Confirm delete (${Math.ceil((expires - Date.now()) / 1000)}s)`;
+      };
+      tick();
+      timer = setInterval(tick, 100);
+      return;
+    }
+    reset();
+    button.disabled = true;
+    try {
+      const result = await api(`/api/jobs/clear?history=${history}`, "POST");
+      notice(`${result.removed} jobs cleared.`);
+      await refresh();
+    } catch (error) {
+      notice(error.message);
+      await refresh();
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
 async function boot() {
   await refresh();
   if (!state) return;
+  setupClear($("#clear-queue"), false);
+  setupClear($("#clear-history"), true);
   if ($("#settings-form")) setupSettings();
   if ($("#profile-form")) setupProfiles();
   if ($("#pause"))

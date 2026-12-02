@@ -48,12 +48,16 @@
   <div class="actions">
     <button id="upload-submit" type="submit" form="upload">Upload</button>
     <button id="pause">Pause queue</button>
+    <button id="clear-queue" type="button" title="Pause ingestion and clear waiting jobs and their stored data and logs. Input, output, and originals are kept. Active documents keep running. Resume to pick up remaining inputs again.">Clear queue</button>
     <progress id="upload-progress" max="100" value="0" hidden></progress>
     <span id="upload-message" role="status"></span>
   </div>
   {% endif %}
   {% if view != 'settings' %}
-  {% if view != 'home' %}<div class="heading"><button id="pause">Pause queue</button></div>{% endif %}
+  {% if view != 'home' %}<div class="heading history-actions">
+    <button id="pause">Pause queue</button>
+    <button id="clear-history" type="button" title="Delete history, checkpoints, previews, and job logs from the data folder. Input, output, and originals are kept.">Clear history</button>
+  </div>{% endif %}
   <div id="metrics"></div>
   <div id="jobs" aria-live="polite"></div>
   {% if view == 'home' %}

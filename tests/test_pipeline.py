@@ -364,8 +364,9 @@ def test_upload_receipt_recovers_unsaved_profile(paths, db):
         service.stop()
 
 
-def test_watcher_stability_and_failed_no_retry(paths, db):
+def test_watcher_stability_and_failed_no_retry(paths, db, monkeypatch):
     service = Service(paths)
+    monkeypatch.setattr(service, "_schedule", lambda settings: None)
     settings = db.settings()
     settings.stable_seconds = 1
     settings.reconcile_seconds = 1
@@ -379,6 +380,8 @@ def test_watcher_stability_and_failed_no_retry(paths, db):
         p.write_bytes(b"ab")
         time.sleep(0.65)
         assert not db.jobs()
+        settings.paused = False
+        db.save_settings(settings)
         deadline = time.monotonic() + 5
         while not db.jobs() and time.monotonic() < deadline:
             time.sleep(0.1)

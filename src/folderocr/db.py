@@ -332,6 +332,15 @@ class Database:
                 return job
             raise FileExistsError("Cannot reserve a unique output name")
 
+    def delete_job(self, job_id):
+        with self.connection(True) as con:
+            con.execute("DELETE FROM artifact_paths WHERE job_id=?", (job_id,))
+            con.execute("DELETE FROM events WHERE job_id=?", (job_id,))
+            con.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+            con.execute(
+                "INSERT INTO events(kind,created) VALUES('job',?)", (time.time(),)
+            )
+
     def events(self, after: int):
         with self.connection() as con:
             return [

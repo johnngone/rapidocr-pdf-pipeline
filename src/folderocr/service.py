@@ -15,8 +15,8 @@ from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 from .config import Paths, Profile
-from .db import ACTIVE, Database
-from .files import fingerprint, supported
+from .db import ACTIVE, TERMINAL, Database
+from .files import contained, fingerprint, supported
 
 
 def gpu_metrics():
@@ -81,6 +81,7 @@ class Service:
         self.incoming = queue.Queue()
         self.observed = {}
         self.processes = {}
+        self.queue_lock = threading.RLock()
         self.logs = {}
         self.observer = None
         self.thread = None
@@ -258,19 +259,7 @@ class Service:
                 if time.monotonic() >= next_scan:
                     self._reconcile()
                     next_scan = time.monotonic() + settings.reconcile_seconds
-                for name, (signature, changed) in list(self.observed.items()):
-                    path = Path(name)
-                    try:
-                        if fingerprint(path) != signature:
-                            self.observe(path)
-                            continue
-                        if time.monotonic() - changed >= settings.stable_seconds:
-                            self.db.enqueue(
-                                path, str(path.relative_to(self.paths.input)), signature
-                            )
-                            del self.observed[name]
-                    except FileNotFoundError:
-                        self.observed.pop(name, None)
+                self._ingest_observed()
                 for job_id, process in list(self.processes.items()):
                     job = self.db.get(job_id)
                     if (
@@ -305,7 +294,32 @@ class Service:
             except Exception as error:
                 self.loop_error = f"{type(error).__name__}: {error}"
 
+    def _ingest_observed(self):
+        with self.queue_lock:
+            settings = self.db.settings()
+            if settings.paused:
+                return
+            for name, (signature, changed) in list(self.observed.items()):
+                path = Path(name)
+                try:
+                    if fingerprint(path) != signature:
+                        self.observe(path)
+                        continue
+                    if time.monotonic() - changed >= settings.stable_seconds:
+                        self.db.enqueue(
+                            path, str(path.relative_to(self.paths.input)), signature
+                        )
+                        del self.observed[name]
+                except FileNotFoundError:
+                    self.observed.pop(name, None)
+
     def _schedule(self, settings):
+        with self.queue_lock:
+            settings = self.db.settings()
+            if not settings.paused:
+                self._schedule_locked(settings)
+
+    def _schedule_locked(self, settings):
         gpu_running = sum(
             self.db.get(key).get("actual_device") == "gpu" for key in self.processes
         )
@@ -401,6 +415,46 @@ class Service:
             if actual == "gpu":
                 gpu_running += 1
 
+    def clear_jobs(self, history=False):
+        with self.queue_lock:
+            jobs = self.db.jobs(TERMINAL if history else {"queued"}, limit=2**31 - 1)
+            if not history or any(
+                job["state"] != "completed" and Path(job["source"]).exists()
+                for job in jobs
+            ):
+                settings = self.db.settings()
+                settings.paused = True
+                self.db.save_settings(settings)
+            removed = 0
+            for job in jobs:
+                if job["id"] in self.processes:
+                    continue
+                work = contained(self.paths.data, "work/" + job["id"])
+                if work.exists():
+                    shutil.rmtree(work)
+                for root, name in (
+                    (self.paths.data / "logs", job["id"] + ".log"),
+                    (self.paths.data / "previews", job["id"] + "-source.pdf"),
+                ):
+                    contained(
+                        self.paths.data, str((root / name).relative_to(self.paths.data))
+                    ).unlink(missing_ok=True)
+                for folder in (self.paths.data / "previews").iterdir():
+                    if folder.is_dir() and not folder.is_symlink():
+                        owner = folder / "job-id"
+                        if (
+                            owner.is_file()
+                            and not owner.is_symlink()
+                            and owner.read_text() == job["id"]
+                        ):
+                            shutil.rmtree(
+                                contained(self.paths.data, "previews/" + folder.name)
+                            )
+                self.db.delete_job(job["id"])
+                self.observed.pop(job["source"], None)
+                removed += 1
+            return removed
+
     def _cleanup_previews(self):
         import re
 
@@ -422,6 +476,7 @@ class Service:
                                 "before.png",
                                 "after.png",
                                 "working.png",
+                                "job-id",
                             }
                             and child.is_file()
                             and not child.is_symlink()

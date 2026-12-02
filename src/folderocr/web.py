@@ -40,7 +40,7 @@ def create_app(paths: Paths | None = None, background=True):
         yield
         service.stop()
 
-    app = FastAPI(title="PDF Folder OCR", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="PDF Folder OCR", version="0.5.1", lifespan=lifespan)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=PACKAGE / "templates")
@@ -153,6 +153,16 @@ def create_app(paths: Paths | None = None, background=True):
         return service.db.jobs(
             TERMINAL if history else ACTIVE, limit=max(1, min(limit, 1000))
         )
+
+    @app.post("/api/jobs/clear")
+    def clear_jobs(history: bool = False):
+        try:
+            with pdf_lock:
+                return {"removed": service.clear_jobs(history)}
+        except OSError as error:
+            raise HTTPException(
+                409, f"Cleanup failed; retry to finish: {error}"
+            ) from error
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str):
@@ -462,6 +472,7 @@ def create_app(paths: Paths | None = None, background=True):
         token = uuid.uuid4().hex
         folder = paths.data / "previews" / token
         folder.mkdir()
+        (folder / "job-id").write_text(job_id)
         with open_source(job) as source:
             if not 1 <= number <= len(source):
                 raise ValueError("Page not found")

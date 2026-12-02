@@ -74,6 +74,23 @@ def main():
                 page.goto(base + "/history")
                 page.wait_for_selector(".job")
                 assert page.locator(".job").count() == 1
+                clear = page.locator("#clear-history")
+                assert (
+                    clear.bounding_box()["y"]
+                    >= page.locator("header").bounding_box()["y"]
+                    + page.locator("header").bounding_box()["height"]
+                    + 12
+                )
+                clear.click()
+                assert "Confirm delete" in clear.text_content()
+                assert (
+                    clear.evaluate("e => getComputedStyle(e).backgroundColor")
+                    == "rgb(170, 0, 0)"
+                )
+                page.wait_for_function(
+                    "document.querySelector('#clear-history').textContent === 'Clear history'"
+                )
+                assert page.locator(".job").count() == 1
                 page.screenshot(path=str(root / f"{mode}-history.png"), full_page=True)
                 page.goto(base + "/settings")
                 page.wait_for_selector("[name=cpu_threads]")
@@ -379,6 +396,16 @@ def main():
                         < page.locator("#queue-panel").bounding_box()["y"]
                     )
                 page.screenshot(path=str(root / f"{mode}-home.png"), full_page=True)
+                page.locator("#clear-queue").click()
+                page.locator("#clear-queue").click()
+                page.wait_for_function(
+                    "document.querySelector('#notice').textContent.includes('jobs cleared')"
+                )
+                assert db.get(queued["id"]) is None
+                assert Path(queued["source"]).exists()
+                page.get_by_role("button", name="Resume queue").wait_for()
+                page.get_by_role("button", name="Resume queue").click()
+                page.get_by_role("button", name="Pause queue").wait_for()
                 page.locator("#delete-profile").click()
                 page.locator("#delete-profile").click()
                 page.wait_for_function(

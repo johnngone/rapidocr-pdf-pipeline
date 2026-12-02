@@ -1,9 +1,7 @@
-Add concurrent OCR page processing and parallel image compression, with global Settings controls for OCR workers, compression workers, CPU threads per OCR worker, and concurrent documents. New installations default to 2 OCR workers, 3 threads each, 4 compression workers, and 1 concurrent document. Existing saved values and queued resource snapshots are retained.
+Add Clear history to remove finished job records, review checkpoints, previews, and worker logs from the data folder. Add Clear queue beside Pause queue to remove waiting job data and pause folder ingestion. Both controls use a two-second inline confirmation. Input files, generated output files, and archived originals remain untouched. No cleared-file tracking list is retained; resuming ingestion can pick up files still in the input folder.
 
-Compress unique embedded images once during preflight and reuse the verified base PDF after OCR. Shared images remain shared, while recognition reads the original-quality source. Persist independently verified page checkpoints, assemble text in page order, and support review when pages finish out of order. Cancellation stops child processes and worker slots release after crashes; retries reuse valid compression and OCR checkpoints.
+Add spacing above History controls and cover cleanup, pause/resume, and confirmation behavior with automated and desktop/mobile browser checks.
 
-Update resource tooltips and documentation, and add an isolated CPU benchmark tool that records timing and memory use without changing supplied documents or live settings. Private samples and benchmark reports remain outside the repository.
+Include build optimizations: use the installed browser, avoid duplicate branch/tag checks, reuse the tested image builder for publishing, split dependency/model stages, and use a bounded registry cache update. Reuse cached font/database initialization and avoid a duplicate preflight render where output geometry already supplies it.
 
-Local validation: 92 automated tests passed with one platform-dependent symlink skip, desktop/mobile browser acceptance, and CPU testing in a Linux container. Rendering, text extraction, coordinates and archived hashes were checked using MuPDF and PDFium. GPU concurrency still requires hardware validation.
-
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.0` after publishing completes.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.1` after publishing completes.
