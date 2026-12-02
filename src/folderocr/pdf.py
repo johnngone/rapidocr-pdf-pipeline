@@ -413,25 +413,65 @@ def _replace_image(pdf, obj, image, profile):
 
 
 def _image_scales(source, profile):
+    """Read placements from PDF operators without decoding/hashing image pixels."""
     scales = {}
-    with fitz.open(source) as doc:
-        for page in doc:
-            for info in page.get_image_info(xrefs=True):
-                if info["xref"] == 0:
-                    raise ValueError(
-                        "Custom processing of inline PDF images is unsupported. Use Preserve images or explicit Rebuild pages"
-                    )
-                if not profile.output_dpi:
-                    continue
-                a, b, c, d, _, _ = info["transform"]
-                scale = min(
-                    1.0,
-                    max(
-                        profile.output_dpi * math.hypot(a, b) / (72 * info["width"]),
-                        profile.output_dpi * math.hypot(c, d) / (72 * info["height"]),
-                    ),
+
+    def matrix(values):
+        a, b, c, d, e, f = map(float, values)
+        return np.array([[a, c, e], [b, d, f], [0, 0, 1]])
+
+    def walk(stream, resources, transform, ancestors=()):
+        stack = []
+        for instruction in pikepdf.parse_content_stream(stream):
+            operator = str(instruction.operator)
+            if operator == "INLINE IMAGE":
+                raise ValueError(
+                    "Custom processing of inline PDF images is unsupported. Use Preserve images or explicit Rebuild pages"
                 )
-                scales[info["xref"]] = max(scales.get(info["xref"], 0), scale)
+            operands = instruction.operands
+            if operator == "q":
+                stack.append(transform.copy())
+            elif operator == "Q":
+                if not stack:
+                    raise ValueError("Unbalanced PDF graphics state")
+                transform = stack.pop()
+            elif operator == "cm":
+                transform = transform @ matrix(operands)
+                if not np.isfinite(transform).all():
+                    raise ValueError("Invalid PDF image transformation")
+            elif operator == "Do":
+                obj = resources.get("/XObject", {}).get(operands[0])
+                if obj is None:
+                    raise ValueError("Missing PDF image/form resource")
+                subtype = obj.get("/Subtype")
+                if subtype == pikepdf.Name.Form:
+                    key = obj.objgen
+                    if key in ancestors or len(ancestors) >= 64:
+                        raise ValueError("Recursive PDF form resource")
+                    walk(
+                        obj,
+                        obj.get("/Resources", resources),
+                        transform @ matrix(obj.get("/Matrix", [1, 0, 0, 1, 0, 0])),
+                        (*ancestors, key),
+                    )
+                elif subtype == pikepdf.Name.Image and profile.output_dpi:
+                    scale = min(
+                        1.0,
+                        max(
+                            profile.output_dpi
+                            * np.linalg.norm(transform[:2, 0])
+                            / (72 * int(obj.Width)),
+                            profile.output_dpi
+                            * np.linalg.norm(transform[:2, 1])
+                            / (72 * int(obj.Height)),
+                        ),
+                    )
+                    scales[obj.objgen[0]] = max(scales.get(obj.objgen[0], 0), scale)
+
+    with pikepdf.open(source) as pdf:
+        for page in pdf.pages:
+            unit = float(page.obj.get("/UserUnit", 1))
+            walk(page, page.resources, np.diag([unit, unit, 1.0]))
     return scales
 
 

@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.1
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.2
 ```
 
 | Mount | Purpose |
@@ -48,7 +48,7 @@ Small Standard is the default: Small OCR at 300 DPI, orientation classification,
 
 Image preservation, image conversion, codec and deskew are separate controls. Lossless optimization changes structure/encoding while preserving decoded pixels. Custom exposes RGB, 8-bit/16-shade grayscale, 16/256-color palettes, bilevel threshold/dithering, JPEG quality/subsampling, lossy JPEG 2000 with an adjustable compression ratio, Flate, Group 4 and downsampling without upsampling. Reduced bit depth and resolution change the image even with a lossless codec. Unsupported embedded image masks produce a clear error instead of silently flattening a page.
 
-For color scans, start with **Custom > RGB > JPEG** at a maximum of 300 DPI. Lower JPEG quality means stronger compression. **JPEG 2000 (lossy)** exposes a separate ratio from 1 to 200: higher means stronger compression and potentially less detail. The ratio refers to uncompressed image samples, not a promised PDF-size reduction. JPEG quality/subsampling do not apply to JPEG 2000; unrelated controls are disabled. Docker builds verify JPEG 2000 encoder availability, and preflight tests the selected conversion before OCR.
+For color scans, start with **Custom > RGB > JPEG** at a maximum of 300 DPI. Lower JPEG quality means stronger compression. **JPEG 2000 (lossy)** exposes a separate ratio from 1 to 200: higher means stronger compression and potentially less detail. The ratio refers to uncompressed image samples, not a promised PDF-size reduction. JPEG quality/subsampling do not apply to JPEG 2000; unrelated controls are disabled. Docker builds verify JPEG 2000 encoder availability, and preflight tests the selected conversion before OCR. DPI checks read PDF placement operators without decoding image pixels; job details include separate image-structure and page-preparation timings.
 
 Palettes and 16-shade grayscale can also be combined with JPEG or JPEG 2000. Color reduction happens first, then pixels expand to RGB or 8-bit grayscale for encoding. Lossy encoding can introduce additional colors; the result is not a strict indexed palette. Fewer colors can reduce quality without reducing size. Auto still uses Flate for color and grayscale, or Group 4 for bilevel images. Existing image layers, including 1-bit detail, are preserved when supported; lower-resolution backgrounds are not upsampled to the DPI ceiling.
 
@@ -190,7 +190,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.5.1`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.5.2`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 

@@ -541,3 +541,46 @@ def test_unavailable_jpeg2000_fails_before_ocr(paths, db, monkeypatch):
         process_job(job["id"], paths, engine_factory=FakeEngine)
     assert FakeEngine.calls == calls
     assert Path(job["source"]).exists()
+
+
+def test_dpi_scan_matches_rendered_placements_without_decoding(tmp_path, monkeypatch):
+    import io
+    from folderocr.pdf import _image_scales
+
+    image = Image.new("RGB", (1200, 1600), "white")
+    payload = io.BytesIO()
+    image.save(payload, "PNG")
+    inner = fitz.open()
+    page = inner.new_page(width=300, height=400)
+    xref = page.insert_image(fitz.Rect(0, 0, 150, 200), stream=payload.getvalue())
+    page.insert_image(fitz.Rect(150, 200, 300, 400), xref=xref)
+    doc = fitz.open()
+    doc.insert_pdf(inner)
+    page = doc.new_page(width=600, height=800)
+    page.show_pdf_page(fitz.Rect(25, 30, 500, 700), inner, 0, rotate=30)
+    page.set_rotation(90)
+    doc.xref_set_key(page.xref, "UserUnit", "2")
+    source = tmp_path / "placements.pdf"
+    doc.save(source)
+    doc.close()
+    inner.close()
+    profile = Profile(name="Test", image_mode="custom", output_dpi=120)
+    expected = {}
+    with fitz.open(source) as doc:
+        for page in doc:
+            for info in page.get_image_info(xrefs=True):
+                a, b, c, d, _, _ = info["transform"]
+                scale = min(
+                    1.0,
+                    max(
+                        120 * np.hypot(a, b) / (72 * info["width"]),
+                        120 * np.hypot(c, d) / (72 * info["height"]),
+                    ),
+                )
+                expected[info["xref"]] = max(expected.get(info["xref"], 0), scale)
+
+    def reject(*args, **kwargs):
+        raise AssertionError("Image decoding lookup must not run during DPI scanning")
+
+    monkeypatch.setattr(fitz.Page, "get_image_info", reject)
+    assert _image_scales(source, profile) == pytest.approx(expected)

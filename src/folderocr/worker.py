@@ -154,6 +154,9 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
     started = time.perf_counter()
     update(stage="Preflight: checking image structures")
     validate_image_processing(cleaned, profile)
+    structure_seconds = time.perf_counter() - started
+    update(preflight_structure_seconds=structure_seconds)
+    render_started = time.perf_counter()
     draft, converted = work / "preflight-draft.pdf", work / "preflight-output.pdf"
     angles = []
     try:
@@ -212,7 +215,8 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
                 font_test.tobytes()
             merged.save(draft, garbage=4, deflate=False)
         _cancel(db, job["id"])
-        update(stage="Preflight: testing output compression")
+        update(preflight_page_seconds=time.perf_counter() - render_started)
+        update(stage="Preflight: preparing output compression")
         compression_started = time.perf_counter()
         optimize_images(
             draft,

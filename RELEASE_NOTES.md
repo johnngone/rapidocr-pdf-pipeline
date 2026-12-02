@@ -1,7 +1,7 @@
-Add Clear history to remove finished job records, review checkpoints, previews, and worker logs from the data folder. Add Clear queue beside Pause queue to remove waiting job data and pause folder ingestion. Both controls use a two-second inline confirmation. Input files, generated output files, and archived originals remain untouched. No cleared-file tracking list is retained; resuming ingestion can pick up files still in the input folder.
+Speed up preflight image-resolution checks by reading PDF image references and placement matrices directly, avoiding repeated image decoding and pixel hashing. Preserve DPI calculations for shared images, nested forms, rotated placements, and page units, while retaining early rejection of unsupported inline images.
 
-Add spacing above History controls and cover cleanup, pause/resume, and confirmation behavior with automated and desktop/mobile browser checks.
+Record separate image-structure and page-preparation timings to make preflight costs easier to inspect. OCR models, compression settings, and existing saved profiles are unchanged.
 
-Include build optimizations: use the installed browser, avoid duplicate branch/tag checks, reuse the tested image builder for publishing, split dependency/model stages, and use a bounded registry cache update. Reuse cached font/database initialization and avoid a duplicate preflight render where output geometry already supplies it.
+Build Docker alongside application checks, with a gate requiring successful checks and the offline container smoke test before publishing. Keep publishing and cache upload on the same Docker runner.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.1` after publishing completes.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.2` after publishing completes.
