@@ -195,3 +195,103 @@ def test_worker_crash_releases_slot(paths, db):
     # This would hang if the dead process left a stale lease.
     with worker_slot(paths.data, "ocr", 1, job["id"]):
         pass
+
+
+def test_compression_runs_while_ocr_initializes(paths, db, monkeypatch):
+    import shutil
+    import threading
+    import folderocr.pdf as pdf
+
+    settings = db.settings()
+    settings.resources.ocr_workers = 1
+    settings.resources.compression_workers = 1
+    db.save_settings(settings)
+    source = make_pdf(paths.input / "overlap.pdf", image=True)
+    job = db.enqueue(source, source.name, fingerprint(source))
+    compression_started, inference_started = threading.Event(), threading.Event()
+
+    def compress(source, target, profile, **kwargs):
+        compression_started.set()
+        assert inference_started.wait(10), "Compression must overlap OCR"
+        shutil.copyfile(source, target)
+
+    class OverlapEngine(FakeEngine):
+        def __init__(self, *args):
+            assert compression_started.wait(10), (
+                "Compression must start before model initialization"
+            )
+
+        def recognize(self, image):
+            inference_started.set()
+            return super().recognize(image)
+
+    monkeypatch.setattr(pdf, "optimize_images", compress)
+    process_job(job["id"], paths, engine_factory=OverlapEngine)
+    assert db.get(job["id"])["state"] == "completed"
+
+
+def test_late_compression_failure_retains_ocr_checkpoints(paths, db, monkeypatch):
+    import folderocr.pdf as pdf
+
+    settings = db.settings()
+    settings.resources.ocr_workers = 1
+    db.save_settings(settings)
+    source = make_pdf(paths.input / "resume-output.pdf", image=True, pages=2)
+    job = db.enqueue(source, source.name, fingerprint(source))
+    work = paths.work / job["id"]
+    original = pdf.optimize_images
+
+    def fail(*args, **kwargs):
+        deadline = time.monotonic() + 10
+        while not (work / "page-000002.json").exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        raise ValueError("Late compression error")
+
+    monkeypatch.setattr(pdf, "optimize_images", fail)
+    with pytest.raises(ValueError, match="Late compression"):
+        process_job(job["id"], paths, engine_factory=FakeEngine)
+    checkpoints = {p: p.read_bytes() for p in work.glob("page-*.json")}
+    assert len(checkpoints) == 2
+    assert source.exists() and not list(paths.output.iterdir())
+
+    class NoRepeatedOCR:
+        def __init__(self, *args):
+            raise AssertionError("Completed OCR must not repeat")
+
+    monkeypatch.setattr(pdf, "optimize_images", original)
+    process_job(job["id"], paths, engine_factory=NoRepeatedOCR)
+    assert db.get(job["id"])["state"] == "completed"
+    assert all(p.read_bytes() == content for p, content in checkpoints.items())
+
+
+def test_ocr_failure_stops_concurrent_compression(paths, db, monkeypatch):
+    import threading
+    import folderocr.pdf as pdf
+
+    settings = db.settings()
+    settings.resources.ocr_workers = 1
+    db.save_settings(settings)
+    source = make_pdf(paths.input / "stop-output.pdf", image=True)
+    job = db.enqueue(source, source.name, fingerprint(source))
+    started, stopped = threading.Event(), threading.Event()
+
+    def compress(*args, **kwargs):
+        started.set()
+        try:
+            while True:
+                kwargs["check"]()
+                time.sleep(0.01)
+        finally:
+            stopped.set()
+
+    class BrokenEngine:
+        def __init__(self, *args):
+            assert started.wait(10)
+            raise RuntimeError("Model failed")
+
+    monkeypatch.setattr(pdf, "optimize_images", compress)
+    with pytest.raises(RuntimeError, match="Model failed"):
+        process_job(job["id"], paths, engine_factory=BrokenEngine)
+    assert stopped.is_set()
+    assert source.exists() and not list(paths.output.iterdir())

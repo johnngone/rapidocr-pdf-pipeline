@@ -708,7 +708,7 @@ function renderJobs(jobs) {
       ? Math.max(0, j.completed_pages - (j.ocr_initial_pages || 0))
       : j.completed_pages;
     const measuredSeconds = ocrRate
-      ? Math.max(0, Date.now() / 1000 - j.ocr_started_at)
+      ? Math.max(0, (j.ocr_finished_at || Date.now() / 1000) - j.ocr_started_at)
       : elapsed;
     let rate = measuredPages && measuredSeconds
       ? (measuredPages / measuredSeconds) * 60 : 0;
@@ -722,6 +722,10 @@ function renderJobs(jobs) {
         `${j.stage} · ${j.completed_pages}/${j.total_pages || "?"} pages · ${time(elapsed)}${rate ? ` · ${rate.toFixed(1)} ${ocrRate ? "OCR " : ""}pages/min` : ""}${eta}`,
       ),
     );
+    if (j.state === "processing" && j.compression_state)
+      card.append(el("p", j.compression_state === "completed"
+        ? "Compression complete"
+        : `Compression: ${j.compressed_images || 0}/${j.total_images || "?"} images`));
     let p = el("progress");
     p.max = j.total_pages || 1;
     p.value = j.completed_pages;

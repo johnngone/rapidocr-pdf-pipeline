@@ -107,7 +107,6 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
     from .pdf import (
         add_text,
         native_lines,
-        optimize_images,
         output_page,
         raster_for_ocr,
         validate_image_processing,
@@ -144,16 +143,23 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
         if target.exists():
             raise FileExistsError(f"Reserved destination already exists: {target}")
 
-    stamp = {"version": 2, "input": sha256(cleaned), "profile": profile.model_dump()}
+    stamp = {"version": 3, "input": sha256(cleaned), "profile": profile.model_dump()}
     receipt = work / "preflight.json"
     converted = work / "preflight-output.pdf"
-    if receipt.exists() and converted.exists():
+    draft = work / "preflight-draft.pdf"
+    if receipt.exists():
         saved = json.loads(receipt.read_text(encoding="utf-8"))
-        if saved.get("stamp") == stamp and saved.get("pdf_sha256") == sha256(converted):
-            return saved
+        old_stamp = dict(saved.get("stamp", {}))
+        old_stamp["version"] = 3
+        if saved.get("stamp", {}).get("version") in {2, 3} and old_stamp == stamp:
+            if converted.exists() and saved.get("pdf_sha256") == sha256(converted):
+                return saved
+            if draft.exists() and saved.get("draft_sha256") == sha256(draft):
+                return saved
     started = time.perf_counter()
     update(stage="Preflight: checking image structures")
-    validate_image_processing(cleaned, profile)
+    compression_warnings = validate_image_processing(cleaned, profile)
+    update(warnings=list(dict.fromkeys([*job["warnings"], *compression_warnings])))
     structure_seconds = time.perf_counter() - started
     update(preflight_structure_seconds=structure_seconds)
     render_started = time.perf_counter()
@@ -216,36 +222,54 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
             merged.save(draft, garbage=4, deflate=False)
         _cancel(db, job["id"])
         update(preflight_page_seconds=time.perf_counter() - render_started)
-        update(stage="Preflight: preparing output compression")
-        compression_started = time.perf_counter()
-        optimize_images(
-            draft,
-            converted,
-            profile,
-            workers=job["resources"].get("compression_workers", 1),
-            data=paths.data,
-            job_id=job["id"],
-            check=lambda: _cancel(db, job["id"]),
-            progress=lambda done, total: update(
-                stage=f"Preflight: compressed image {done}/{total}",
-                compressed_images=done,
-                total_images=total,
-            ),
-        )
-        compression_seconds = time.perf_counter() - compression_started
-        with fitz.open(converted) as checked:
-            for page in checked:
-                _cancel(db, job["id"])
-                page.get_pixmap(dpi=36, alpha=False)
-        saved = {"stamp": stamp, "pdf_sha256": sha256(converted), "angles": angles}
+        saved = {
+            "stamp": stamp,
+            "angles": angles,
+            "draft_sha256": sha256(draft),
+            "warnings": compression_warnings,
+        }
+        saved["ocr_base_sha256"] = saved["draft_sha256"]
         atomic_json(receipt, saved)
-        update(
-            preflight_seconds=time.perf_counter() - started,
-            compression_seconds=compression_seconds,
-        )
+        update(preflight_seconds=time.perf_counter() - started)
         return saved
-    finally:
+    except BaseException:
         draft.unlink(missing_ok=True)
+        raise
+
+
+def prepare_output(db, paths, job, profile, work, saved, update, stop):
+    """Compress independently of OCR; no PyMuPDF use in this thread."""
+    from .pdf import optimize_images
+
+    converted = work / "preflight-output.pdf"
+    if converted.exists() and saved.get("pdf_sha256") == sha256(converted):
+        update(compression_state="completed")
+        return converted
+    update(compression_state="processing", compressed_images=0, total_images=0)
+    started = time.perf_counter()
+
+    def check():
+        if stop.is_set():
+            raise Cancelled("Output preparation stopped")
+        _cancel(db, job["id"])
+
+    optimize_images(
+        work / "preflight-draft.pdf",
+        converted,
+        profile,
+        workers=job["resources"].get("compression_workers", 1),
+        data=paths.data,
+        job_id=job["id"],
+        check=check,
+        progress=lambda done, total: update(compressed_images=done, total_images=total),
+    )
+    check()
+    saved = {**saved, "pdf_sha256": sha256(converted)}
+    atomic_json(work / "preflight.json", saved)
+    update(
+        compression_seconds=time.perf_counter() - started, compression_state="completed"
+    )
+    return converted
 
 
 def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
@@ -363,11 +387,17 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         ):
             raise IOError("Prepared input checkpoint failed integrity verification")
     prepared_output = preflight_job(db, paths, job, cleaned, profile, work, update)
-    base_hash = prepared_output["pdf_sha256"]
-    doc = fitz.open(work / "preflight-output.pdf")
-    total = len(doc)
+    base_hash = prepared_output.get(
+        "ocr_base_sha256", prepared_output.get("pdf_sha256")
+    )
+    doc = None
+    total = len(prepared_output["angles"])
     update(state="processing", stage="Preparing OCR workers", total_pages=total)
-    records, warnings, pending = {}, list(job["warnings"]), []
+    records, warnings, pending = (
+        {},
+        list(dict.fromkeys([*job["warnings"], *prepared_output.get("warnings", [])])),
+        [],
+    )
     processor = None
     ocr_started = time.perf_counter()
 
@@ -400,6 +430,20 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             stage=f"OCR: {len(records)}/{total} pages complete ({resources.ocr_workers} workers)",
         )
 
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    stop = threading.Event()
+    output_pool = ThreadPoolExecutor(max_workers=1)
+    compression = output_pool.submit(
+        prepare_output, db, paths, job, profile, work, prepared_output, update, stop
+    )
+
+    def check_work():
+        _cancel(db, job_id)
+        if compression.done():
+            compression.result()
+
     try:
         for number, angle in enumerate(prepared_output["angles"], 1):
             checkpoint = work / f"page-{number:06}.json"
@@ -427,13 +471,15 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
                 engine_factory,
                 job_id,
             )
-            update(ocr_started_at=time.time(), ocr_initial_pages=len(records))
+            update(
+                ocr_started_at=time.time(),
+                ocr_initial_pages=len(records),
+                ocr_finished_at=None,
+            )
             worker_count = min(resources.ocr_workers, len(pending))
             if worker_count == 1:
                 processor = PageProcessor(*args)
-                results = bounded_map(
-                    processor.process, pending, check=lambda: _cancel(db, job_id)
-                )
+                results = bounded_map(processor.process, pending, check=check_work)
             else:
                 results = bounded_map(
                     process,
@@ -441,7 +487,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
                     worker_count,
                     initializer=initialize,
                     initargs=args,
-                    check=lambda: _cancel(db, job_id),
+                    check=check_work,
                 )
             with closing(results):
                 for record in results:
@@ -450,7 +496,17 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
                     record["checkpoint_sha256"] = checkpoint_digest(record)
                     atomic_json(work / f"page-{record['page']:06}.json", record)
                     progress(record)
-        update(ocr_wall_seconds=time.perf_counter() - ocr_started)
+        update(
+            ocr_wall_seconds=time.perf_counter() - ocr_started,
+            ocr_finished_at=time.time(),
+        )
+        if not compression.done():
+            update(stage="Waiting for output compression")
+        converted = compression.result()
+        doc = fitz.open(converted)
+        for page in doc:
+            _cancel(db, job_id)
+            page.get_pixmap(dpi=36, alpha=False)
         records = [records[number] for number in range(1, total + 1)]
         _cancel(db, job_id)
         update(state="verifying", stage="Adding OCR to verified compressed PDF")
@@ -459,7 +515,15 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             add_text(doc[index], record["added_lines"])
         doc.subset_fonts()
         with fitz.open(work / "normalized.pdf") as original:
-            doc.set_metadata(original.metadata)
+            metadata = original.metadata
+            notes = prepared_output.get("warnings", [])
+            if notes:
+                metadata["subject"] = (
+                    metadata.get("subject", "")
+                    + "\nProcessing notes: "
+                    + " ".join(notes)
+                ).strip()
+            doc.set_metadata(metadata)
             try:
                 doc.set_toc(original.get_toc(simple=False))
             except Exception:
@@ -551,9 +615,12 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         archive_job(db, paths, job_id, work)
         db.update(job_id, elapsed=previous_elapsed + time.perf_counter() - started)
     finally:
+        stop.set()
+        output_pool.shutdown(wait=True, cancel_futures=True)
         if processor is not None:
             processor.close()
-        doc.close()
+        if doc is not None:
+            doc.close()
         if db.get(job_id)["state"] == "completed":
             cleanup_work(work)
 

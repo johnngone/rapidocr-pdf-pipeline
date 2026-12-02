@@ -412,7 +412,7 @@ def _replace_image(pdf, obj, image, profile):
     )
 
 
-def _image_scales(source, profile):
+def _image_scales(source, profile, placements=None):
     """Read placements from PDF operators without decoding/hashing image pixels."""
     scales = {}
 
@@ -454,7 +454,11 @@ def _image_scales(source, profile):
                         transform @ matrix(obj.get("/Matrix", [1, 0, 0, 1, 0, 0])),
                         (*ancestors, key),
                     )
-                elif subtype == pikepdf.Name.Image and profile.output_dpi:
+                elif subtype == pikepdf.Name.Image:
+                    if placements is not None:
+                        placements.setdefault(obj.objgen[0], set()).add(page_number)
+                    if not profile.output_dpi:
+                        continue
                     scale = min(
                         1.0,
                         max(
@@ -469,7 +473,7 @@ def _image_scales(source, profile):
                     scales[obj.objgen[0]] = max(scales.get(obj.objgen[0], 0), scale)
 
     with pikepdf.open(source) as pdf:
-        for page in pdf.pages:
+        for page_number, page in enumerate(pdf.pages, 1):
             unit = float(page.obj.get("/UserUnit", 1))
             walk(page, page.resources, np.diag([unit, unit, 1.0]))
     return scales
@@ -489,17 +493,56 @@ def _check_image(obj, scale):
     return True
 
 
-def validate_image_processing(source, profile):
-    if profile.image_mode != "custom" or profile.existing_text == "rebuild":
-        return
-    scales = _image_scales(source, profile)
+def image_processing_plan(source, profile):
+    placements = {}
+    scales = _image_scales(source, profile, placements)
+    protected, skipped_pages = set(), set()
+    mask_resources = set()
     with pikepdf.open(source) as pdf:
         for obj in pdf.objects:
             if (
                 isinstance(obj, pikepdf.Stream)
                 and obj.get("/Subtype") == pikepdf.Name.Image
             ):
-                _check_image(obj, scales.get(obj.objgen[0], 1.0))
+                for key in ("/SMask", "/Mask"):
+                    mask = obj.get(key)
+                    if isinstance(mask, pikepdf.Stream):
+                        mask_resources.add(mask.objgen[0])
+                try:
+                    _check_image(obj, scales.get(obj.objgen[0], 1.0))
+                except ValueError:
+                    protected.add(obj.objgen[0])
+                    skipped_pages.update(placements.get(obj.objgen[0], ()))
+    protected.update(mask_resources)
+    # Preserve every image on the affected sheet, including shared resources.
+    protected.update(
+        xref for xref, pages in placements.items() if pages & skipped_pages
+    )
+    warnings = [
+        f"Page {number}: compression skipped because of unsupported transparency/masking; original images preserved."
+        for number in sorted(skipped_pages)
+    ]
+    shared_pages = (
+        set().union(*(pages for xref, pages in placements.items() if xref in protected))
+        if protected
+        else set()
+    )
+    warnings.extend(
+        f"Page {number}: shared images preserved because they are also used on a page with unsupported transparency/masking."
+        for number in sorted(shared_pages - skipped_pages)
+    )
+    return scales, protected, warnings
+
+
+def validate_image_processing(source, profile):
+    if profile.image_mode == "custom" and profile.codec == "jpeg2000":
+        from PIL import features
+
+        if not features.check("jpg_2000"):
+            raise ValueError("JPEG2000 encoding is unavailable in this Pillow build")
+    if profile.image_mode != "custom" or profile.existing_text == "rebuild":
+        return []
+    return image_processing_plan(source, profile)[2]
 
 
 def _compress_image(task):
@@ -540,6 +583,7 @@ def optimize_images(
     job_id=None,
     check=lambda: None,
     progress=lambda done, total: None,
+    warning=lambda message: None,
 ):
     import tempfile
     from contextlib import closing
@@ -550,7 +594,11 @@ def optimize_images(
 
         shutil.copyfile(source, destination)
         return
-    scales = _image_scales(source, profile) if profile.image_mode == "custom" else {}
+    scales, protected = {}, set()
+    if profile.image_mode == "custom":
+        scales, protected, notes = image_processing_plan(source, profile)
+        for message in notes:
+            warning(message)
     with pikepdf.open(source) as pdf:
         if profile.image_mode == "custom":
             # Compress unique image objects, not individual pages. Shared image
@@ -560,8 +608,10 @@ def optimize_images(
                 for obj in pdf.objects
                 if isinstance(obj, pikepdf.Stream)
                 and obj.get("/Subtype") == pikepdf.Name.Image
+                and obj.objgen[0] not in protected
                 and _check_image(obj, scales.get(obj.objgen[0], 1.0))
             ]
+            progress(0, len(images))
             with tempfile.TemporaryDirectory(
                 prefix="compression-", dir=source.parent
             ) as directory:
@@ -606,8 +656,8 @@ def optimize_images(
         check()
         pdf.save(
             destination,
-            compress_streams=True,
-            recompress_flate=True,
+            compress_streams=not bool(protected),
+            recompress_flate=not bool(protected),
             object_stream_mode=pikepdf.ObjectStreamMode.generate,
             min_version="1.5" if profile.codec == "jpeg2000" else "1.4",
         )

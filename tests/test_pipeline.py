@@ -418,41 +418,53 @@ def test_real_ocr(paths, db):
     assert any("RAILWAY" in line["text"] for line in report["pages"][0]["lines"])
 
 
-def test_masked_image_rejected_before_ocr(paths, db):
+@pytest.mark.parametrize("sidecars", [True, False])
+def test_masked_page_preserved_and_warned_while_other_pages_compress(
+    paths, db, sidecars
+):
     import io
 
-    image = Image.new("RGBA", (100, 100), (100, 50, 20, 128))
-    stream = io.BytesIO()
-    image.save(stream, format="PNG")
+    settings = db.settings()
+    settings.files.ocr.save_json = sidecars
+    settings.files.ocr.save_text = sidecars
+    db.save_settings(settings)
     source = paths.input / "masked.pdf"
     with fitz.open() as doc:
-        page = doc.new_page()
-        page.insert_image(page.rect, stream=stream.getvalue())
+        for mode, color in [("RGBA", (100, 50, 20, 128)), ("RGB", (100, 50, 20))]:
+            image = Image.new(mode, (100, 100), color)
+            stream = io.BytesIO()
+            image.save(stream, format="PNG")
+            page = doc.new_page()
+            page.insert_image(page.rect, stream=stream.getvalue())
         doc.save(source)
-    profile = Profile(name="Custom", image_mode="custom", color="palette64")
-    db.save_profile("custom", profile)
-    job = db.enqueue(source, source.name, fingerprint(source), "custom")
-
-    class UnexpectedEngine:
-        def __init__(self, *args):
-            raise AssertionError(
-                "Image compatibility must be checked before model initialization"
-            )
-
-    with pytest.raises(ValueError, match="transparency/masking"):
-        process_job(job["id"], paths, engine_factory=UnexpectedEngine)
-    assert db.get(job["id"])["completed_pages"] == 0
-    assert source.exists()
-    assert not list(paths.output.iterdir())
-    from folderocr.pdf import validate_image_processing
-
-    validate_image_processing(source, Profile(name="Preserve"))
-    validate_image_processing(
-        source, Profile(name="Rebuild", image_mode="custom", existing_text="rebuild")
+    with fitz.open(source) as before:
+        masked_pixels = before[0].get_pixmap().samples
+        image = before[0].get_images(full=True)[0]
+        original_streams = [before.xref_stream_raw(xref) for xref in image[:2]]
+    db.save_profile(
+        "custom",
+        Profile(name="Custom", image_mode="custom", color="gray8", codec="jpeg"),
     )
+    job = db.enqueue(source, source.name, fingerprint(source), "custom")
+    process_job(job["id"], paths, engine_factory=FakeEngine)
+    result = db.get(job["id"])
+    assert result["state"] == "completed"
+    assert any("Page 1: compression skipped" in w for w in result["warnings"])
+    with fitz.open(result["outputs"]["pdf"]) as final:
+        assert final[0].get_pixmap().samples == masked_pixels
+        image = final[0].get_images(full=True)[0]
+        assert [final.xref_stream_raw(xref) for xref in image[:2]] == original_streams
+        assert "Page 1: compression skipped" in final.metadata["subject"]
+        assert final[0].get_text().strip()
+        assert final[1].get_images(full=True)[0][5] == "DeviceGray"
+    if sidecars:
+        report = json.loads(Path(result["outputs"]["json"]).read_text())
+        assert any("Page 1: compression skipped" in w for w in report["warnings"])
+    else:
+        assert set(result["outputs"]) == {"pdf"}
 
 
-@pytest.mark.parametrize("failure", ["last_page_render", "compression", "font"])
+@pytest.mark.parametrize("failure", ["last_page_render", "font"])
 def test_preflight_failures_do_not_start_ocr(paths, db, monkeypatch, failure):
     import folderocr.pdf as pdf
 
@@ -472,9 +484,7 @@ def test_preflight_failures_do_not_start_ocr(paths, db, monkeypatch, failure):
         def fail(*args, **kwargs):
             raise ValueError("unsupported output")
 
-        monkeypatch.setattr(
-            pdf, "optimize_images" if failure == "compression" else "fonts", fail
-        )
+        monkeypatch.setattr(pdf, "fonts", fail)
     with pytest.raises(ValueError):
         process_job(job["id"], paths, engine_factory=FakeEngine)
     assert FakeEngine.calls == calls
