@@ -210,7 +210,10 @@ def main():
                     )
                     == "italic"
                 )
-                page.locator("[name=ocr_dpi]").fill(str(original))
+                assert page.locator("#reset-profile").is_enabled()
+                page.locator("#reset-profile").click()
+                assert page.locator("[name=ocr_dpi]").input_value() == str(original)
+                assert page.locator("#reset-profile").is_disabled()
                 assert (
                     not page.locator("#profile-picker option:checked")
                     .inner_text()

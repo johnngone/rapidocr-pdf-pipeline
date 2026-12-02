@@ -40,7 +40,7 @@ def create_app(paths: Paths | None = None, background=True):
         yield
         service.stop()
 
-    app = FastAPI(title="PDF Folder OCR", version="0.5.6", lifespan=lifespan)
+    app = FastAPI(title="PDF Folder OCR", version="0.5.7", lifespan=lifespan)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=PACKAGE / "templates")
@@ -196,7 +196,7 @@ def create_app(paths: Paths | None = None, background=True):
         return service.db.update(job_id, **changes)
 
     @app.post("/api/jobs/{job_id}/retry")
-    def retry(job_id: str):
+    async def retry(request: Request, job_id: str):
         value = get_job(job_id)
         if value["state"] not in {"failed", "cancelled"}:
             raise HTTPException(409, "Only failed/cancelled jobs can be retried")
@@ -207,6 +207,36 @@ def create_app(paths: Paths | None = None, background=True):
             raise HTTPException(
                 409, "Input changed; let the watcher ingest its new version"
             )
+        body = await request.json() if await request.body() else {}
+        if body:
+            key = body.get("profile") or service.db.settings().default_profile
+            profiles = service.db.profiles()
+            if key not in profiles:
+                raise HTTPException(422, "Unknown profile")
+            selected = Profile.model_validate(
+                body.get("profile_options") or profiles[key]
+            ).model_dump()
+            if selected != value["profile"] or key != value["profile_id"]:
+                if not source.exists() or fingerprint(source) != value["fingerprint"]:
+                    raise HTTPException(
+                        409,
+                        "Input changed or missing; cannot retry with different settings",
+                    )
+                new = service.db.enqueue(
+                    source,
+                    value["relative"],
+                    value["fingerprint"],
+                    key,
+                    reprocess=value.get("reprocess", False),
+                    profile_snapshot=selected,
+                    retry=True,
+                )
+                if not new:
+                    raise HTTPException(409, "That source is already being processed")
+                service.db.update(
+                    job_id, state="superseded", stage="Retried with different settings"
+                )
+                return new
         return service.db.update(
             job_id,
             state="queued",
@@ -234,6 +264,7 @@ def create_app(paths: Paths | None = None, background=True):
             fingerprint(source),
             body.get("profile"),
             reprocess=True,
+            profile_snapshot=body.get("profile_options"),
         )
         if not new:
             raise HTTPException(409, "That original is already being processed")

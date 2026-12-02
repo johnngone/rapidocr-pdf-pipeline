@@ -594,3 +594,32 @@ def test_dpi_scan_matches_rendered_placements_without_decoding(tmp_path, monkeyp
 
     monkeypatch.setattr(fitz.Page, "get_image_info", reject)
     assert _image_scales(source, profile) == pytest.approx(expected)
+
+
+def test_retry_selected_profile_and_record_modifications(paths, db):
+    source = make_pdf(paths.input / "retry.pdf")
+    original = db.enqueue(source, source.name, fingerprint(source))
+    db.update(original["id"], state="failed", completed_pages=1)
+    key = original["profile_id"]
+    saved = db.profiles()[key]
+    draft = {**saved, "confidence": 0.8}
+    with TestClient(create_app(paths, background=False)) as client:
+        response = client.post(
+            f"/api/jobs/{original['id']}/retry",
+            json={"profile": key, "profile_options": draft},
+        )
+        assert response.status_code == 200
+        retried = response.json()
+        assert retried["id"] != original["id"]
+        assert retried["completed_pages"] == 0
+        assert retried["profile"]["confidence"] == 0.8
+        assert retried["profile_changes"] == {
+            "confidence": {"from": saved["confidence"], "to": 0.8}
+        }
+        assert db.get(original["id"])["state"] == "superseded"
+        assert db.profiles()[key] == saved
+        db.update(retried["id"], state="failed")
+        response = client.post(f"/api/jobs/{retried['id']}/retry")
+        assert response.status_code == 200
+        assert response.json()["id"] == retried["id"]
+        assert response.json()["profile_changes"] == retried["profile_changes"]

@@ -14,6 +14,18 @@ TERMINAL = {"completed", "failed", "cancelled", "superseded"}
 ACTIVE = {"queued", "staging", "processing", "verifying", "publishing", "archiving"}
 
 
+def profile_changes(saved, selected, prefix=""):
+    changes = {}
+    for key, value in selected.items():
+        previous = saved.get(key)
+        name = prefix + key
+        if isinstance(value, dict) and isinstance(previous, dict):
+            changes.update(profile_changes(previous, value, name + "."))
+        elif value != previous:
+            changes[name] = {"from": previous, "to": value}
+    return changes
+
+
 class Database:
     def __init__(self, path: Path):
         self.path = path
@@ -180,6 +192,7 @@ class Database:
         profile_id=None,
         reprocess=False,
         profile_snapshot=None,
+        retry=False,
     ):
         settings = self.settings()
         key = profile_id or settings.default_profile
@@ -201,6 +214,7 @@ class Database:
             "updated": now,
             "profile_id": key,
             "profile": selected,
+            "profile_changes": profile_changes(profiles[key], selected),
             "resources": settings.resources.model_dump(),
             "image_dpi": selected["image_dpi"] or settings.image_dpi,
             "minimum_free_mb": settings.minimum_free_mb,
@@ -225,6 +239,7 @@ class Database:
         with self.connection(True) as con:
             if (
                 not reprocess
+                and not retry
                 and con.execute(
                     "SELECT 1 FROM jobs WHERE source_key=? AND fingerprint=? LIMIT 1",
                     (str(source), signature),

@@ -1,7 +1,9 @@
-Add optional lossless 7z archiving of originals under File Management, globally or through profile overrides. The default is disabled; compression levels range from 0 (store) through 9 (strongest), with level 5 as normal.
+Add Reset beside the profile save buttons to discard unsaved edits and restore the saved profile.
 
-Prepare archives concurrently with OCR and image compression using one CPU thread. Preserve the original filename inside the archive and append .7z to its destination extension. Extract and verify the original SHA-256 before removing the input. Review and reprocessing support archived originals, and archive preparation failures leave inputs intact.
+Retry and Reprocess use the profile selected on Home, including unsaved edits from the same browser tab. Retrying with different settings starts a fresh job; unchanged settings retain recovery checkpoints.
 
-Bundle the 7z executable in Docker and document source-install requirements and compression tradeoffs.
+History labels modified profiles and provides an expandable list of each changed setting and its saved and selected values. Profile modifications are captured when jobs enter the queue.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.6` after publishing completes.
+Validation: 129 tests passed, one skipped; desktop and mobile browser acceptance passed, including profile reset.
+
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.7` after publishing completes.

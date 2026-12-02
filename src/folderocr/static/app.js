@@ -362,6 +362,8 @@ function profileChanged() {
       state.profiles[option.value].name +
       (modified && option.value === profileID ? " - modified" : "");
   $("#save-profile").disabled = !$("#new-profile-name").hidden || !modified;
+  sessionStorage.setItem("retry-profile", JSON.stringify({profile: profileID, profile_options: currentProfile()}));
+  $("#reset-profile").disabled = !modified;
   queueNamingPreview();
 }
 function newProfile(show) {
@@ -403,6 +405,11 @@ function resetDelete() {
   $("#delete-profile").textContent = "Delete";
   $("#delete-profile").classList.remove("confirming");
 }
+function retryProfile() {
+  if ($("#profile-picker")) return {profile: profileID, profile_options: currentProfile()};
+  const selected = JSON.parse(sessionStorage.getItem("retry-profile") || "null");
+  return selected && state.profiles[selected.profile] ? selected : {profile: state.settings.default_profile};
+}
 function setupProfiles() {
   profilesInto($("#profile-picker"));
   loadProfile();
@@ -424,6 +431,7 @@ function setupProfiles() {
     newProfile(true);
   };
   $("#cancel-profile").onclick = () => newProfile(false);
+  $("#reset-profile").onclick = () => { renameProfile(false); resetDelete(); loadProfile(); };
   $("#save-profile").onclick = () => $("#profile-form").requestSubmit();
   $("#rename-profile").onclick = () => renameProfile(true);
   $("#rename-cancel").onclick = () => renameProfile(false);
@@ -766,12 +774,20 @@ function renderJobs(jobs) {
       p,
       el(
         "div",
-        `${j.profile.name} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${j.resources.ocr_workers || 1} OCR workers, ${j.resources.cpu_threads} threads each, ${j.resources.compression_workers || 1} compression workers` +
+        `${j.profile.name}${Object.keys(j.profile_changes || {}).length ? " - modified" : ""} · requested ${j.resources.device}, actual ${j.actual_device || "pending"} · ${j.resources.ocr_workers || 1} OCR workers, ${j.resources.cpu_threads} threads each, ${j.resources.compression_workers || 1} compression workers` +
           (j.runtime?.providers
             ? ` · ${[...new Set(j.runtime.providers.flat())].join(", ")}`
             : ""),
       ),
     );
+    if (Object.keys(j.profile_changes || {}).length) {
+      const changes = el("details"), list = el("ul");
+      changes.append(el("summary", "Profile modifications"));
+      for (const [key, value] of Object.entries(j.profile_changes))
+        list.append(el("li", `${key}: ${JSON.stringify(value.from)} -> ${JSON.stringify(value.to)}`));
+      changes.append(list);
+      card.append(changes);
+    }
     if (j.fallback_reason)
       card.append(el("div", "CPU fallback: " + j.fallback_reason, "warning"));
     for (const w of j.warnings || []) card.append(el("div", w, "warning"));
@@ -779,6 +795,10 @@ function renderJobs(jobs) {
     let actions = el("div", undefined, "actions");
     function button(text, fn) {
       let b = el("button", text);
+      if (["Retry", "Reprocess"].includes(text)) {
+        const selected = retryProfile();
+        b.title = `Use ${state.profiles[selected.profile]?.name || "the selected profile"}, including unsaved edits. Select or edit the profile on Home first.`;
+      }
       b.onclick = async () => {
         b.disabled = true;
         try {
@@ -804,11 +824,11 @@ function renderJobs(jobs) {
     )
       button("Cancel", () => api(`/api/jobs/${j.id}/cancel`, "POST"));
     if (["failed", "cancelled"].includes(j.state))
-      button("Retry", () => api(`/api/jobs/${j.id}/retry`, "POST"));
+      button("Retry", () => api(`/api/jobs/${j.id}/retry`, "POST", retryProfile()));
     if (j.state === "completed")
       button("Reprocess", () =>
         api(`/api/jobs/${j.id}/reprocess`, "POST", {
-          profile: state.settings.default_profile,
+          ...retryProfile(),
         }),
       );
     if (j.completed_pages) {
