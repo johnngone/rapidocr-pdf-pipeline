@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +13,16 @@ from .config import Profile, Resources
 
 class GPUError(RuntimeError):
     pass
+
+
+def orientation_crop(image, model_shape):
+    height, width = image.shape[:2]
+    _, model_height, model_width = model_shape
+    keep_width = math.ceil(height * model_width / model_height)
+    if width <= keep_width:
+        return image
+    left = (width - keep_width) // 2
+    return image[:, left : left + keep_width]
 
 
 def model_status(directory: Path, verify=False):
@@ -133,6 +144,14 @@ class Engine:
             )
         try:
             self.ocr = TracedRapidOCR(params=params)
+            if profile.orientation:
+                classifier = self.ocr._load_cls_model()
+                normalize = classifier.resize_norm_img
+                # Match RapidOCR's upstream fix for the bundled v2 classifier.
+                # Recognition still receives the full, unmodified line.
+                classifier.resize_norm_img = lambda image: normalize(
+                    orientation_crop(image, classifier.cls_image_shape)
+                )
             # Initialization must include inference; provider discovery alone
             # does not establish that CUDA DLLs/kernels can execute.
             import cv2

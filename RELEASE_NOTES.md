@@ -1,7 +1,9 @@
-Fix searchable PDF size inflation caused by writing each OCR line as a separate uncompressed content stream. Final saving now combines and compresses page content, compresses embedded fonts, and packs PDF objects. This applies to every profile without adding settings.
+Fix false upside-down OCR decisions on long text lines. The bundled v2 orientation classifier now receives a central crop at its trained aspect ratio, matching the upstream RapidOCR correction, instead of an excessively squeezed full line. Text recognition still receives the complete line and its geometry remains aligned.
 
-The lossless save preserves encoded image streams, native page graphics, searchable text, and text placement. It does not rerun OCR, downsample images, or change the selected image codec.
+This applies to CPU and GPU execution when Classify line orientation is enabled. There is no additional inference pass or new setting. Existing profiles and image-processing choices are retained.
 
-Regression checks cover dense OCR, Unicode, empty pages, native text and vectors, compressed and uncompressed images, and horizontal, vertical, upside-down, and diagonal search geometry using MuPDF and PDFium. Validation: 156 tests passed, one optional test skipped; lint and privacy checks passed.
+Regression coverage includes long and short classifier inputs, full-line recognition, and upright, upside-down, and both vertical reading directions. The affected document page is also checked privately; source documents and diagnostic artifacts are not included in the release.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.11` after publishing completes.
+Validation: 162 tests passed, one optional test skipped; lint and privacy checks passed.
+
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.12` after publishing completes.
