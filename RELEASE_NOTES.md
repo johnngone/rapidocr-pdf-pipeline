@@ -1,9 +1,11 @@
-Fix false upside-down OCR decisions on long text lines. The bundled v2 orientation classifier now receives a central crop at its trained aspect ratio, matching the upstream RapidOCR correction, instead of an excessively squeezed full line. Text recognition still receives the complete line and its geometry remains aligned.
+Fix missed scanned text behind large native PDF-text watermarks. Replace white masking of native-text bounds with an isolated temporary rendering copy that suppresses text painting. OCR can see the underlying scan while the final PDF retains its original visible text and watermark.
 
-This applies to CPU and GPU execution when Classify line orientation is enabled. There is no additional inference pass or new setting. Existing profiles and image-processing choices are retained.
+The temporary renderer preserves images, vector graphics, annotations, text positioning, and text clipping, including nested PDF forms. Existing invisible OCR follows the selected final-output policy. Explicit Rebuild and Skip policies retain their existing behavior. This does not remove watermarks flattened into image pixels.
 
-Regression coverage includes long and short classifier inputs, full-line recognition, and upright, upside-down, and both vertical reading directions. The affected document page is also checked privately; source documents and diagnostic artifacts are not included in the release.
+Preflight and deskew previews use the same working-image preparation as OCR. Page checkpoint identity includes the preparation revision so old masked-page results are not reused after the update.
 
-Validation: 162 tests passed, one optional test skipped; lint and privacy checks passed.
+Regression coverage includes mixed digital/scanned pages, old invisible OCR, diagonal watermarks, annotations, nested forms, inline images, and all text-clipping modes. Private source documents and diagnostic artifacts are excluded from the release.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.12` after publishing completes.
+Validation: 174 tests passed, one optional test skipped; lint and privacy checks passed.
+
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.13` after publishing completes.

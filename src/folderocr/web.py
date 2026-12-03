@@ -41,7 +41,7 @@ def create_app(paths: Paths | None = None, background=True):
         yield
         service.stop()
 
-    app = FastAPI(title="PDF Folder OCR", version="0.5.12", lifespan=lifespan)
+    app = FastAPI(title="PDF Folder OCR", version="0.5.13", lifespan=lifespan)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=PACKAGE / "templates")
@@ -585,6 +585,7 @@ def create_app(paths: Paths | None = None, background=True):
     def render_preview(job_id, number, profile_data):
         import pymupdf as fitz
         from .pdf import (
+            native_lines,
             optimize_images,
             output_page,
             raster_for_ocr,
@@ -603,7 +604,12 @@ def create_app(paths: Paths | None = None, background=True):
             page.remove_rotation()
             angle = 0.0
             if profile.deskew != "off":
-                working, _, angle = raster_for_ocr(page, profile)
+                working, _, angle = raster_for_ocr(
+                    page,
+                    profile,
+                    profile.existing_text != "rebuild"
+                    and bool(native_lines(page, include_hidden=True)),
+                )
                 # OCR-only view shows the working image without changing PDF output.
                 if profile.deskew == "ocr":
                     import cv2

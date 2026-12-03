@@ -175,7 +175,7 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
         if target.exists():
             raise FileExistsError(f"Reserved destination already exists: {target}")
 
-    stamp = {"version": 3, "input": sha256(cleaned), "profile": profile.model_dump()}
+    stamp = {"version": 4, "input": sha256(cleaned), "profile": profile.model_dump()}
     receipt = work / "preflight.json"
     converted = work / "preflight-output.pdf"
     draft = work / "preflight-draft.pdf"
@@ -228,7 +228,7 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
                         image, _, angle = raster_for_ocr(
                             page,
                             profile,
-                            existing if profile.existing_text != "rebuild" else (),
+                            bool(existing) and profile.existing_text != "rebuild",
                         )
                         del image
                     angles.append(angle)
@@ -268,7 +268,9 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
             "draft_sha256": sha256(draft),
             "warnings": compression_warnings,
         }
-        saved["ocr_base_sha256"] = saved["draft_sha256"]
+        saved["ocr_base_sha256"] = hashlib.sha256(
+            (saved["draft_sha256"] + json.dumps(stamp, sort_keys=True)).encode()
+        ).hexdigest()
         atomic_json(receipt, saved)
         update(preflight_seconds=time.perf_counter() - started)
         return saved

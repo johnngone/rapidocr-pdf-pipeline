@@ -143,17 +143,52 @@ def rotation_transform(width, height, angle):
     return matrix, (float(high[0] - low[0]), float(high[1] - low[1]))
 
 
-def raster_for_ocr(page, profile: Profile, mask_lines=()):
-    pix = page.get_pixmap(dpi=profile.ocr_dpi, colorspace=fitz.csRGB, alpha=False)
+def text_free_pixmap(page, dpi):
+    """Suppress text paint in an isolated page, retaining text clipping and images."""
+    with fitz.open() as copy:
+        copy.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+        with pikepdf.open(io.BytesIO(copy.tobytes())) as pdf:
+            visited = set()
+
+            def suppress_text(stream, resources):
+                operations = []
+                for operands, operator in pikepdf.parse_content_stream(stream):
+                    if operator == pikepdf.Operator("Tr"):
+                        # Modes 0..3 become invisible; 4..7 retain clipping only.
+                        operands = [int(operands[0]) | 3]
+                    elif operator == pikepdf.Operator("Do"):
+                        obj = resources.get("/XObject", {}).get(operands[0])
+                        if obj is not None and obj.get("/Subtype") == "/Form":
+                            if obj.objgen not in visited:
+                                visited.add(obj.objgen)
+                                obj.write(
+                                    suppress_text(obj, obj.get("/Resources", resources))
+                                )
+                    operations.append((operands, operator))
+                return pikepdf.unparse_content_stream(operations)
+
+            target = pdf.pages[0]
+            target.Contents = pdf.make_stream(
+                b"3 Tr\n" + suppress_text(target, target.Resources)
+            )
+            buffer = io.BytesIO()
+            pdf.save(buffer, stream_decode_level=pikepdf.StreamDecodeLevel.none)
+        with fitz.open(stream=buffer.getvalue(), filetype="pdf") as working:
+            return working[0].get_pixmap(dpi=dpi, colorspace=fitz.csRGB, alpha=False)
+
+
+def raster_for_ocr(page, profile: Profile, exclude_native_text=False):
+    pix = (
+        text_free_pixmap(page, profile.ocr_dpi)
+        if exclude_native_text
+        else page.get_pixmap(dpi=profile.ocr_dpi, colorspace=fitz.csRGB, alpha=False)
+    )
     image = (
         np.frombuffer(pix.samples, dtype=np.uint8)
         .reshape(pix.height, pix.width, 3)[:, :, ::-1]
         .copy()
     )
     scale = np.diag([pix.width / page.rect.width, pix.height / page.rect.height, 1.0])
-    for line in mask_lines:
-        polygon = np.asarray(affine(line["quad"], scale), dtype=np.int32)
-        cv2.fillPoly(image, [polygon], (255, 255, 255))
     angle = 0.0
     if profile.deskew != "off":
         angle = profile.deskew_angle

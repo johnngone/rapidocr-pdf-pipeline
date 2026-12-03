@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.12
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.13
 ```
 
 | Mount | Purpose |
@@ -57,6 +57,8 @@ For color scans, start with **Custom > RGB > JPEG** at a maximum of 300 DPI. Low
 Palettes and 16-shade grayscale can also be combined with JPEG or JPEG 2000. Color reduction happens first, then pixels expand to RGB or 8-bit grayscale for encoding. Lossy encoding can introduce additional colors; the result is not a strict indexed palette. Fewer colors can reduce quality without reducing size. Auto still uses Flate for color and grayscale, or Group 4 for bilevel images. Existing image layers, including 1-bit detail, are preserved when supported; lower-resolution backgrounds are not upsampled to the DPI ceiling.
 
 Run `python tools/compression_benchmark.py SOURCE.pdf artifacts/compression-comparison` for a local comparison without OCR. It compares six distributed pages, records size, encoding time and pixel similarity, and produces full-document candidates for the smallest tested RGB JPEG, reduced-color, and RGB JPEG 2000 settings, plus JPEG 2000 ratio 120 as a less aggressive reference. Open the generated `index.html` to compare previews and detail crops. PSNR is not a legibility test; review fine lines before selecting aggressive compression. Reports and source documents stay in ignored artifacts. Add `--rebuild` to compare a source with unsupported masks: every page is rendered at 300 DPI first, which preserves visible masking but rasterizes native text and vectors. The exported profile selects Rebuild pages for that comparison.
+
+For mixed scanned/digital pages, OCR renders an isolated temporary page with native PDF text painting suppressed. The scan, vector graphics, annotations, and text clipping remain available to the renderer; broad white masks are never painted over native-text bounds. This reveals scanned print behind separate PDF-text watermarks while keeping visible native text and watermarks unchanged in the final PDF. Existing invisible OCR remains invisible in the working copy and follows the selected replacement policy in the final PDF. Watermarks already flattened into image pixels are unaffected.
 
 Existing-text policies are replace invisible OCR, skip text-containing pages, or explicitly rebuild pages as images. Replacement filters PDF content streams, including forms, while retaining visible native text and vectors. Rare hidden runs interleaved with visible text are retained if needed to preserve positioning and reported as warnings. Rebuild deliberately rasterizes native content.
 
@@ -192,7 +194,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.5.12`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.5.13`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 

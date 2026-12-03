@@ -75,7 +75,7 @@ class PageProcessor:
                 page_memory_mb(page.rect.width, page.rect.height, profile.ocr_dpi),
                 self.resources,
             )
-            image, inverse, _ = raster_for_ocr(page, working, existing)
+            image, inverse, _ = raster_for_ocr(page, working, bool(existing))
             render_seconds = time.perf_counter() - begin
             if self.engine is None:
                 from .engine import Engine
