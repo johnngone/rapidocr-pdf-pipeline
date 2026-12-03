@@ -41,7 +41,7 @@ def create_app(paths: Paths | None = None, background=True):
         yield
         service.stop()
 
-    app = FastAPI(title="PDF Folder OCR", version="0.5.10", lifespan=lifespan)
+    app = FastAPI(title="PDF Folder OCR", version="0.5.11", lifespan=lifespan)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=PACKAGE / "templates")

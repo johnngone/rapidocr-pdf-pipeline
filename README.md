@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.10
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.11
 ```
 
 | Mount | Purpose |
@@ -47,6 +47,8 @@ Auto uses GPU after a model self-test; any CPU fallback is shown on the job. Exp
 Small Standard is the default: Small OCR at 300 DPI, orientation classification, confidence 0.5, original image streams and resolution preserved. Small Detailed and Medium Detailed increase detection resolution. Compact Grayscale uses 8-bit grayscale, a maximum of 300 DPI, and JPEG quality 90. Home contains the upload area, profile selector and OCR/image controls. Edits apply to uploads without saving; save the selected profile or enter a name to create another. Selecting a profile also selects it for folder drops. Queue and resource controls are global in Settings. Profiles can be exported as JSON. SQLite remains authoritative.
 
 Image preservation, image conversion, codec and deskew are separate controls. Lossless optimization changes structure/encoding while preserving decoded pixels. Custom exposes RGB, 8-bit/16-shade grayscale, 16/256-color palettes, bilevel threshold/dithering, JPEG quality/subsampling, lossy JPEG 2000 with an adjustable compression ratio, Flate, Group 4 and downsampling without upsampling. Reduced bit depth and resolution change the image even with a lossless codec. Pages containing unsupported embedded image masks keep their original image streams and continue through OCR. Their compression is skipped; shared images needed by those pages are preserved too. Page-specific notes appear in the dashboard, the output PDF Subject property, and the JSON sidecar when enabled. No flattening is applied unless Rebuild pages was explicitly selected.
+
+Final PDF saving combines page content into compressed streams and compresses embedded fonts to keep the OCR layer small. This lossless step applies to every profile and retains image streams, text placement, and page graphics.
 
 For color scans, start with **Custom > RGB > JPEG** at a maximum of 300 DPI. Lower JPEG quality means stronger compression. **JPEG 2000 (lossy)** exposes a separate ratio from 1 to 200: higher means stronger compression and potentially less detail. The ratio refers to uncompressed image samples, not a promised PDF-size reduction. JPEG quality/subsampling do not apply to JPEG 2000; unrelated controls are disabled. Docker builds verify JPEG 2000 encoder availability, and preflight checks encoder availability and image structures before OCR. Output compression then runs concurrently with OCR, using the original-quality source for recognition and compressing images only once. Both must succeed before publishing. DPI checks read PDF placement operators without decoding image pixels; job details include separate image-structure and page-preparation timings.
 
@@ -188,7 +190,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.5.10`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.5.11`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 

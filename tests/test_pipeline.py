@@ -52,6 +52,9 @@ def test_native_text_and_original_preserved(paths, db):
         assert "VISIBLE RAILWAY TEXT" in d[0].get_text()
         assert "STALE HIDDEN OCR" not in d[0].get_text()
         assert len(d[0].get_drawings()) == 1
+        contents = d[0].get_contents()
+        assert len(contents) == 1
+        assert d.xref_get_key(contents[0], "Filter")[1] == "/FlateDecode"
     independent = pdfium.PdfDocument(j["outputs"]["pdf"])
     page = independent[0]
     text = page.get_textpage()

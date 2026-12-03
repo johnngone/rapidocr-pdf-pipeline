@@ -228,6 +228,21 @@ def add_text(page, lines, invisible=True):
         )
 
 
+def save_searchable_pdf(doc, destination, check=lambda: None):
+    for page in doc:
+        check()
+        contents = page.get_contents()
+        if not contents:
+            continue
+        # Concatenate without rewriting operators, coordinates, or image data.
+        stream = b"\n".join(doc.xref_stream(xref) for xref in contents)
+        xref = doc.get_new_xref()
+        doc.update_object(xref, "<<>>")
+        doc.update_stream(xref, stream, compress=True)
+        page.set_contents(xref)
+    doc.save(destination, garbage=4, deflate_fonts=True, use_objstms=1)
+
+
 def output_page(source, index, record, profile: Profile):
     doc = fitz.open()
     page = source[index]

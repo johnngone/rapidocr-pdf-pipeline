@@ -331,7 +331,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     ):
         os.environ[name] = str(resources.cpu_threads)
     import pymupdf as fitz
-    from .pdf import add_text, image_hashes, prepare_pdf
+    from .pdf import add_text, image_hashes, prepare_pdf, save_searchable_pdf
     from .pages import PageProcessor, initialize, process
     from .parallel import bounded_map
 
@@ -599,7 +599,7 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             except Exception:
                 warnings.append("Original table of contents could not be transferred")
         ready = work / "ready.pdf"
-        doc.save(ready, garbage=4, deflate=False)
+        save_searchable_pdf(doc, ready, check=lambda: _cancel(db, job_id))
         _cancel(db, job_id)
         update(stage="Verifying PDF integrity and text layer")
         with fitz.open(ready) as final:

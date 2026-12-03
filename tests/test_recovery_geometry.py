@@ -12,7 +12,14 @@ import pytest
 from folderocr.config import Profile
 from folderocr.engine import GPUError
 from folderocr.files import fingerprint, sha256
-from folderocr.pdf import add_text, prepare_pdf, affine, rotation_transform, output_page
+from folderocr.pdf import (
+    add_text,
+    prepare_pdf,
+    affine,
+    rotation_transform,
+    output_page,
+    save_searchable_pdf,
+)
 from folderocr.service import Service
 from folderocr.worker import process_job
 from conftest import FakeEngine, make_pdf
@@ -30,7 +37,7 @@ def test_oriented_search_geometry(tmp_path, angle):
     add_text(page, [{"quad": quad.tolist(), "text": "BRAKE VALVE"}])
     dest = tmp_path / "geometry.pdf"
     doc.subset_fonts()
-    doc.save(dest)
+    save_searchable_pdf(doc, dest)
     doc.close()
     with fitz.open(dest) as check:
         assert check[0].search_for("BRAKE VALVE")

@@ -1,9 +1,7 @@
-Add automatic resource sizing and protected Manual limits. Reserve RAM and GPU headroom before admitting documents, learn aggregate workload peaks, and expose limits, retry delays, and resource adjustments in Settings and job details.
+Fix searchable PDF size inflation caused by writing each OCR line as a separate uncompressed content stream. Final saving now combines and compresses page content, compresses embedded fonts, and packs PDF objects. This applies to every profile without adding settings.
 
-Recover memory pressure from page checkpoints with reduced parallelism and bounded retries. Repeated pressure pauses the document for Resume without pausing the queue or changing OCR quality. Auto can fall back to CPU after repeated GPU allocation failures.
+The lossless save preserves encoded image streams, native page graphics, searchable text, and text placement. It does not rerun OCR, downsample images, or change the selected image codec.
 
-Replace GPU shared-memory page transfers with a bounded pipe transfer, avoiding worker crashes when the container shared-memory mount is too small. Serialize upload ingestion and queue actions, retain failed upload selections, prevent duplicate submissions, and keep pause changes independent of other settings.
+Regression checks cover dense OCR, Unicode, empty pages, native text and vectors, compressed and uncompressed images, and horizontal, vertical, upside-down, and diagonal search geometry using MuPDF and PDFium. Validation: 156 tests passed, one optional test skipped; lint and privacy checks passed.
 
-Validated with 154 passing tests (one optional test skipped), desktop/mobile browser checks, and an isolated GPU ingest/upload/output/archive recovery test. Privacy checks passed. Resource estimates protect application admission; they are not operating-system memory caps.
-
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.10` after publishing completes.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.11` after publishing completes.
