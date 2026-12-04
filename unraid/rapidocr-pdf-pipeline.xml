@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>rapidocr-pdf-pipeline</Name>
-  <Repository>ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.13</Repository>
+  <Repository>ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.14</Repository>
   <Registry>https://ghcr.io/johnngone/rapidocr-pdf-pipeline</Registry>
   <Network>bridge</Network><Privileged>false</Privileged>
   <Support>https://github.com/johnngone/rapidocr-pdf-pipeline/issues</Support>

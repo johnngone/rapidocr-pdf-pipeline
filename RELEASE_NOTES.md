@@ -1,11 +1,14 @@
-Fix missed scanned text behind large native PDF-text watermarks. Replace white masking of native-text bounds with an isolated temporary rendering copy that suppresses text painting. OCR can see the underlying scan while the final PDF retains its original visible text and watermark.
+Fix shared-folder write permissions for newly created OCR output. The image now defaults to `UMASK=0002`, matching its default Unraid identity (`PUID=99`, `PGID=100`). Group members can modify new files and directories. The entrypoint fallback uses the same default; explicit `UMASK` overrides remain supported.
 
-The temporary renderer preserves images, vector graphics, annotations, text positioning, and text clipping, including nested PDF forms. Existing invisible OCR follows the selected final-output policy. Explicit Rebuild and Skip policies retain their existing behavior. This does not remove watermarks flattened into image pixels.
+Update and recreate the container to apply the new image default. Existing installations do not need a template change unless they explicitly set `UMASK=0022`.
 
-Preflight and deskew previews use the same working-image preparation as OCR. Page checkpoint identity includes the preparation revision so old masked-page results are not reused after the update.
+Existing files retain their permissions. On Unraid, repair the output folder once from the terminal (adjust the path to your output folder):
 
-Regression coverage includes mixed digital/scanned pages, old invisible OCR, diagonal watermarks, annotations, nested forms, inline images, and all text-clipping modes. Private source documents and diagnostic artifacts are excluded from the release.
+```sh
+find /mnt/user/rapidocr/output -type d -exec chmod g+rwx {} +
+find /mnt/user/rapidocr/output -type f -exec chmod g+w {} +
+```
 
-Validation: 174 tests passed, one optional test skipped; lint and privacy checks passed.
+The container does not recursively change ownership or permissions at startup.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.13` after publishing completes.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.14` after publishing completes.

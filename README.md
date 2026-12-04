@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.13
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.14
 ```
 
 | Mount | Purpose |
@@ -28,7 +28,7 @@ docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.13
 | `/originals` | Hash-verified originals named `name.original.ext` after success |
 | `/data` | SQLite, profiles, logs, page checkpoints, previews and upload staging |
 
-Mount four distinct, non-nested folders. Startup checks report permissions, database, model availability, free disk space and GPU execution. Folder permissions are not recursively changed. `PUID`, `PGID`, `TZ` and `UMASK` configure container identity, timezone and new-file permissions. A Docker `user:` override is also supported when all folders are writable.
+Mount four distinct, non-nested folders. Startup checks report permissions, database, model availability, free disk space and GPU execution. Folder permissions are not recursively changed. `PUID`, `PGID`, `TZ` and `UMASK` configure container identity, timezone and new-file permissions. The default `UMASK=0002` allows members of the configured group to modify new files (normally mode `664`) and directories (normally `775`). Set `UMASK=0022` for owner-only writes. A Docker `user:` override is also supported when all folders are writable.
 
 The dashboard has no login and is intended for a trusted LAN. All scripts, styles, fonts and OCR models are local. It never uploads documents to an external service. Runtime settings exports and sidecars can contain your document names and configuration; treat those as private data.
 
@@ -194,7 +194,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.5.13`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.5.14`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 

@@ -29,7 +29,7 @@ RUN chmod 755 /usr/local/bin/entrypoint
 FROM application AS runtime
 COPY --link --from=gpu /opt/gpu /opt/gpu
 COPY --link --from=models /opt/models /opt/models
-ARG VERSION=0.5.13
+ARG VERSION=0.5.14
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="RapidOCR PDF Pipeline" \
       org.opencontainers.image.source="https://github.com/johnngone/rapidocr-pdf-pipeline" \
@@ -39,7 +39,7 @@ LABEL org.opencontainers.image.title="RapidOCR PDF Pipeline" \
 ENV PATH=/opt/cpu/bin:$PATH PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     FOLDER_OCR_MODELS=/opt/models FOLDER_OCR_CPU_PYTHON=/opt/cpu/bin/python FOLDER_OCR_GPU_PYTHON=/opt/gpu/bin/python \
     FOLDER_OCR_GPU_LIBS=/opt/gpu/lib/python3.12/site-packages/nvidia \
-    PUID=99 PGID=100 TZ=UTC UMASK=0022 NVIDIA_VISIBLE_DEVICES=void NVIDIA_DRIVER_CAPABILITIES=compute,utility
+    PUID=99 PGID=100 TZ=UTC UMASK=0002 NVIDIA_VISIBLE_DEVICES=void NVIDIA_DRIVER_CAPABILITIES=compute,utility
 EXPOSE 8080
 VOLUME ["/input", "/output", "/originals", "/data"]
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s CMD ["/opt/cpu/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz',timeout=8)"]

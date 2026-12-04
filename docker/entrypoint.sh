@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-umask "${UMASK:-0022}"
+umask "${UMASK:-0002}"
 mkdir -p /input /output /originals /data /data/uploads
 export TMPDIR=/data/uploads HOME=/data
 if [ "$(id -u)" = "0" ]; then
