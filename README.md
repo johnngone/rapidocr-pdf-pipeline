@@ -228,3 +228,13 @@ Set minimum **RAM headroom** and **GPU headroom** in MiB. The larger of that min
 When headroom is insufficient, documents wait in the queue. If pressure develops during processing, one document yields: workers stop, memory is released, and valid page checkpoints remain. Resource failures retry with fewer OCR/compression workers and a smaller recognition batch, with exponential cooldown from the configured initial delay up to five minutes. Auto execution can fall back to CPU after repeated GPU-memory failures. Image resolution, processing profile, and completed page results are retained. Unsupported inputs and unrelated crashes remain visible failures rather than being retried as memory problems.
 
 The automatic resource retry count bounds recovery attempts. After it is exhausted, the document stays **paused** in the queue. Adjust global resource settings and click **Resume** to use those settings while retaining its profile and checkpoints. Resume is also available while waiting for capacity or cooldown, to explicitly apply current limits. Cooldowns, adjustments, and resource pauses survive application restarts. Publishing and archiving are protected from proactive memory yielding; disk-space failures preserve their finalization checkpoints and original input for retry. No automatic recovery deletes input, published output, or archived originals.
+
+### Troubleshooting
+Boot loop or perms issues?
+Try these:
+```
+docker compose down
+chown -R 1000:1000 ./folders/*
+chmod u+rwx ./folders/*
+docker compose up -d --force-recreate
+```
