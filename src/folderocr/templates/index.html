@@ -68,7 +68,11 @@
   <dialog id="details"><button class="close" onclick="this.closest('dialog').close()">Close</button><h2>Document details</h2><pre id="detail-text"></pre><a id="log-link" target="_blank">Open worker log</a></dialog>
   {% else %}
   <form id="settings-form">
-    <section><h2>Queue</h2><div id="settings-fields" class="fields"></div></section>
+    <section>
+      <h2>Queue</h2>
+      <div class="fields"><label for="folder-profile">Folder OCR profile <select id="folder-profile"></select></label></div>
+      <div id="settings-fields" class="fields"></div>
+    </section>
     <section><h2>Resources</h2><div id="resource-fields"></div></section>
     {% include 'naming.html' %}
     <button>Save settings</button>

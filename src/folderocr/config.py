@@ -124,6 +124,7 @@ class Resources(StrictModel):
 class Settings(StrictModel):
     files: FileRules = Field(default_factory=FileRules)
     default_profile: str = "small-standard"
+    folder_profile: str | None = None
     stable_seconds: float = Field(default=5, ge=1, le=300)
     reconcile_seconds: float = Field(default=15, ge=1, le=3600)
     max_upload_mb: int = Field(default=2048, ge=1, le=131072)

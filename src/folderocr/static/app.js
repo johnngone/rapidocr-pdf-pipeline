@@ -551,8 +551,17 @@ function setupProfiles() {
   });
 }
 function setupSettings() {
-  const { default_profile, image_dpi, ...global } = state.settings;
+  const { default_profile, folder_profile, image_dpi, ...global } = state.settings;
   formFields($("#settings-fields"), global);
+  const folderProfile = $("#folder-profile");
+  options(
+    folderProfile,
+    {
+      "": "Match dashboard profile",
+      ...Object.fromEntries(Object.entries(state.profiles).map(([id, profile]) => [id, profile.name])),
+    },
+    Object.hasOwn(state.profiles, folder_profile) ? folder_profile : "",
+  );
   const resources = $("#resource-fields");
   resources.replaceChildren();
   for (const [title, keys] of Object.entries({
@@ -581,6 +590,7 @@ function setupSettings() {
     e.preventDefault();
     try {
       const v = readFields($("#settings-fields"), global);
+      v.folder_profile = folderProfile.value || null;
       v.resources = readFields($("#resource-fields"), state.settings.resources);
       v.files = readFileRules(false);
       await saveSettings(v);

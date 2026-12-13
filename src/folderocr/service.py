@@ -382,7 +382,10 @@ class Service:
                         continue
                     if time.monotonic() - changed >= settings.stable_seconds:
                         self.db.enqueue(
-                            path, str(path.relative_to(self.paths.input)), signature
+                            path,
+                            str(path.relative_to(self.paths.input)),
+                            signature,
+                            folder_drop=True,
                         )
                         del self.observed[name]
                 except FileNotFoundError:

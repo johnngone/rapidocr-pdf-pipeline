@@ -99,6 +99,10 @@ def main():
                 page.screenshot(path=str(root / f"{mode}-history.png"), full_page=True)
                 page.goto(base + "/settings")
                 page.wait_for_selector("[name=cpu_threads]")
+                folder_profile = page.get_by_label("Folder OCR profile")
+                if mode == "desktop":
+                    assert folder_profile.input_value() == ""
+                folder_profile.select_option("medium-detailed")
                 assert page.locator("[name=management]").input_value() in {
                     "auto",
                     "manual",
@@ -140,8 +144,10 @@ def main():
                 assert db.settings().resources.compression_workers == 2
                 assert db.settings().resources.cpu_threads == 4
                 assert db.settings().resources.concurrency == 2
+                assert db.settings().folder_profile == "medium-detailed"
                 page.reload()
                 page.wait_for_selector("[name=cpu_threads]")
+                assert folder_profile.input_value() == "medium-detailed"
                 for key, value in {
                     "cpu_threads": "4",
                     "ocr_workers": "3",

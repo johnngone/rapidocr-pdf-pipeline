@@ -99,6 +99,46 @@ def test_upload_watcher_cannot_claim_default_profile(paths, monkeypatch):
     assert service.db.jobs()[0]["profile"]["confidence"] == 0.8
 
 
+def test_folder_profile_override_and_deletion_fallback(paths):
+    app = create_app(paths, background=False)
+    service = app.state.service
+
+    def folder_drop(name):
+        source = make_pdf(paths.input / name)
+        service.observed[str(source)] = (fingerprint(source), 0)
+        service._ingest_observed()
+        return next(job for job in service.db.jobs() if job["relative"] == name)
+
+    with TestClient(app) as client:
+        settings = client.get("/api/settings").json()
+        assert settings["folder_profile"] is None
+        settings["default_profile"] = "small-detailed"
+        assert client.put("/api/settings", json=settings).status_code == 200
+        assert folder_drop("match.pdf")["profile_id"] == "small-detailed"
+
+        settings["folder_profile"] = "missing"
+        assert client.put("/api/settings", json=settings).status_code == 422
+        settings["folder_profile"] = "medium-detailed"
+        assert client.put("/api/settings", json=settings).status_code == 200
+        overridden = folder_drop("override.pdf")
+        assert overridden["profile_id"] == "medium-detailed"
+
+        payload = make_pdf(paths.data / "upload.pdf").read_bytes()
+        response = client.post(
+            "/api/upload",
+            data={"profile": "small-detailed"},
+            files={"files": ("upload.pdf", payload, "application/pdf")},
+        )
+        assert response.status_code == 200
+        assert response.json()["jobs"][0]["profile_id"] == "small-detailed"
+        settings["default_profile"] = "compact-grayscale"
+        assert client.put("/api/settings", json=settings).status_code == 200
+        assert client.delete("/api/profiles/medium-detailed").status_code == 200
+        assert client.get("/api/settings").json()["folder_profile"] is None
+        assert folder_drop("fallback.pdf")["profile_id"] == "compact-grayscale"
+        assert service.db.get(overridden["id"])["profile_id"] == "medium-detailed"
+
+
 def test_pause_only_changes_pause_setting(paths):
     app = create_app(paths, background=False)
     db = app.state.service.db

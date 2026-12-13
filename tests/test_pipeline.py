@@ -9,12 +9,13 @@ import pymupdf as fitz
 import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageOps
 
 from folderocr.config import Profile
 from folderocr.db import Database
 from folderocr.files import contained, fingerprint, publish, sha256
 from folderocr.pdf import (
+    image_to_pdf,
     optimize_images,
     rotation_transform,
     affine,
@@ -62,6 +63,58 @@ def test_native_text_and_original_preserved(paths, db):
     text.close()
     page.close()
     independent.close()
+
+
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_jpeg_orientation_preserves_encoded_image(tmp_path, orientation):
+    source = tmp_path / "original.jpg"
+    target = tmp_path / "normalized.pdf"
+    pixels = np.full((48, 80, 3), 255, dtype=np.uint8)
+    pixels[4:20, 4:30] = (0, 0, 0)
+    pixels[28:44, 44:72] = (234, 92, 50)
+    image = Image.fromarray(pixels)
+    exif = image.getexif()
+    exif[274] = orientation
+    image.save(source, exif=exif, dpi=(72, 72))
+    original = source.read_bytes()
+    # Compare placement independently of decoder-specific JPEG color rounding.
+    with fitz.open() as reference:
+        page = reference.new_page(width=image.width, height=image.height)
+        page.insert_image(page.rect, stream=original)
+        decoded = Image.frombytes("RGB", image.size, page.get_pixmap().samples)
+        decoded.getexif()[274] = orientation
+        expected = ImageOps.exif_transpose(decoded)
+
+    image_to_pdf(source, target, 300)
+
+    with fitz.open(target) as doc:
+        page = doc[0]
+        assert (page.rect.width, page.rect.height) == expected.size
+        xref = page.get_images()[0][0]
+        assert doc.xref_get_key(xref, "Filter")[1] == "/DCTDecode"
+        assert doc.xref_stream_raw(xref) == original
+        assert page.get_pixmap().samples == expected.tobytes()
+
+
+def test_oriented_jpeg_ocr_keeps_image_stream(paths, db):
+    source = paths.input / "landscape.jpg"
+    image = Image.new("RGB", (800, 600), "white")
+    exif = image.getexif()
+    exif[274] = 8
+    image.save(source, exif=exif)
+    original = source.read_bytes()
+    job = db.enqueue(source, source.name, fingerprint(source))
+
+    process_job(job["id"], paths, engine_factory=FakeEngine)
+
+    finished = db.get(job["id"])
+    assert finished["state"] == "completed"
+    assert Path(finished["archive"]).read_bytes() == original
+    with fitz.open(finished["outputs"]["pdf"]) as doc:
+        page = doc[0]
+        assert page.rect.height > page.rect.width
+        assert "RAILWAY TEST 12345" in page.get_text()
+        assert doc.xref_stream_raw(page.get_images()[0][0]) == original
 
 
 def test_profile_snapshot_duplicate_failed_suppression(paths, db):

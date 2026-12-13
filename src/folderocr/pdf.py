@@ -16,6 +16,18 @@ from .config import Profile
 from .vendor.invisible_text import strip_invisible_text
 
 
+# EXIF orientation expressed in PDF image coordinates, where positive y is up.
+JPEG_ORIENTATION_TRANSFORMS = {
+    2: "-1 0 0 1 1 0",
+    3: "-1 0 0 -1 1 1",
+    4: "1 0 0 -1 0 1",
+    5: "0 -1 -1 0 1 1",
+    6: "0 -1 1 0 0 1",
+    7: "0 1 1 0 0 0",
+    8: "0 1 -1 0 1 0",
+}
+
+
 def image_to_pdf(source: Path, destination: Path, default_dpi: int, resources=None):
     from .resources import require_memory
     from .config import Resources
@@ -26,12 +38,41 @@ def image_to_pdf(source: Path, destination: Path, default_dpi: int, resources=No
                 max(64, frame.width * frame.height * 32 / 1048576),
                 resources or Resources(),
             )
-            original = frame.copy()
-            oriented = ImageOps.exif_transpose(original)
             dpi = frame.info.get("dpi", (default_dpi, default_dpi))
             if not isinstance(dpi, (tuple, list)):
                 dpi = (dpi, dpi)
             dpi = [float(x) if 72 <= float(x) <= 1200 else default_dpi for x in dpi]
+            if image.format == "JPEG":
+                orientation = image.getexif().get(274, 1)
+                transform = JPEG_ORIENTATION_TRANSFORMS.get(orientation)
+                if orientation == 1 or (transform and frame.mode in {"RGB", "L"}):
+                    width, height = frame.size
+                    if orientation in {5, 6, 7, 8}:
+                        width, height = height, width
+                    page = doc.new_page(
+                        width=width * 72 / dpi[0], height=height * 72 / dpi[1]
+                    )
+                    page.insert_image(page.rect, stream=source.read_bytes())
+                    if transform:
+                        # This new page contains only the JPEG. Orient its placement
+                        # while keeping the encoded image and the page coordinates intact.
+                        image_name = page.get_images()[0][7]
+                        (content,) = page.get_contents()
+                        page_width, page_height = page.rect.width, page.rect.height
+                        scale = min(page_width / width, page_height / height)
+                        placed_width, placed_height = width * scale, height * scale
+                        left = (page_width - placed_width) / 2
+                        bottom = (page_height - placed_height) / 2
+                        doc.update_stream(
+                            content,
+                            (
+                                f"q\n{placed_width:.6f} 0 0 {placed_height:.6f} "
+                                f"{left:.6f} {bottom:.6f} cm\n"
+                                f"{transform} cm\n/{image_name} Do\nQ\n"
+                            ).encode("ascii"),
+                        )
+                    continue
+            oriented = ImageOps.exif_transpose(frame)
             if oriented.mode not in {"RGB", "L", "1"}:
                 if "A" in oriented.getbands():
                     background = Image.new("RGB", oriented.size, "white")
@@ -41,17 +82,10 @@ def image_to_pdf(source: Path, destination: Path, default_dpi: int, resources=No
                     oriented = oriented.convert("RGB")
             stream = io.BytesIO()
             oriented.save(stream, format="PNG")
-            # JPEG with ordinary orientation can be embedded without re-encoding.
-            payload = (
-                source.read_bytes()
-                if source.suffix.lower() in {".jpg", ".jpeg"}
-                and image.getexif().get(274, 1) == 1
-                else stream.getvalue()
-            )
             page = doc.new_page(
                 width=oriented.width * 72 / dpi[0], height=oriented.height * 72 / dpi[1]
             )
-            page.insert_image(page.rect, stream=payload)
+            page.insert_image(page.rect, stream=stream.getvalue())
         doc.save(destination, deflate=True)
 
 

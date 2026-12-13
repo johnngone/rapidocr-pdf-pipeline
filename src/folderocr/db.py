@@ -75,9 +75,13 @@ class Database:
 
     def settings(self):
         with self.connection() as con:
-            return Settings.model_validate_json(
-                con.execute("SELECT body FROM settings WHERE id=1").fetchone()[0]
-            )
+            return self._read_settings(con)
+
+    @staticmethod
+    def _read_settings(con):
+        return Settings.model_validate_json(
+            con.execute("SELECT body FROM settings WHERE id=1").fetchone()[0]
+        )
 
     def save_settings(self, settings: Settings):
         with self.connection(True) as con:
@@ -85,6 +89,10 @@ class Database:
                 "SELECT 1 FROM profiles WHERE id=?", (settings.default_profile,)
             ).fetchone():
                 raise ValueError("Default profile does not exist")
+            if settings.folder_profile is not None and not con.execute(
+                "SELECT 1 FROM profiles WHERE id=?", (settings.folder_profile,)
+            ).fetchone():
+                raise ValueError("Folder OCR profile does not exist")
             con.execute(
                 "UPDATE settings SET body=? WHERE id=1", (settings.model_dump_json(),)
             )
@@ -119,11 +127,13 @@ class Database:
                 raise KeyError("Profile does not exist")
             if len(keys) == 1:
                 raise ValueError("Keep at least one profile")
-            settings = Settings.model_validate_json(
-                con.execute("SELECT body FROM settings WHERE id=1").fetchone()[0]
-            )
+            settings = self._read_settings(con)
+            changed = settings.default_profile == key or settings.folder_profile == key
             if settings.default_profile == key:
                 settings.default_profile = next(value for value in keys if value != key)
+            if settings.folder_profile == key:
+                settings.folder_profile = None
+            if changed:
                 con.execute(
                     "UPDATE settings SET body=? WHERE id=1",
                     (settings.model_dump_json(),),
@@ -141,6 +151,8 @@ class Database:
         }
         if not profiles or settings.default_profile not in profiles:
             raise ValueError("A valid default profile is required")
+        if settings.folder_profile not in profiles:
+            settings.folder_profile = None
         with self.connection(True) as con:
             con.execute("DELETE FROM profiles")
             con.executemany(
@@ -184,15 +196,25 @@ class Database:
         reprocess=False,
         profile_snapshot=None,
         retry=False,
+        *,
+        folder_drop=False,
     ):
-        settings = self.settings()
-        key = profile_id or settings.default_profile
-        profiles = self.profiles()
-        if key not in profiles:
+        with self.connection() as con:
+            # Read the selection and its profile from the same snapshot. A concurrent
+            # deletion clears the folder override before the next drop reads it.
+            con.execute("BEGIN")
+            settings = self._read_settings(con)
+            override = settings.folder_profile if folder_drop else None
+            key = profile_id or override or settings.default_profile
+            row = con.execute("SELECT body FROM profiles WHERE id=?", (key,)).fetchone()
+        if row is None:
             raise ValueError("Unknown profile")
-        selected = Profile.model_validate(
-            profile_snapshot if profile_snapshot is not None else profiles[key]
-        ).model_dump()
+        saved = Profile.model_validate_json(row[0]).model_dump()
+        selected = (
+            saved
+            if profile_snapshot is None
+            else Profile.model_validate(profile_snapshot).model_dump()
+        )
         now = time.time()
         job = {
             "id": uuid.uuid4().hex,
@@ -205,7 +227,7 @@ class Database:
             "updated": now,
             "profile_id": key,
             "profile": selected,
-            "profile_changes": profile_changes(profiles[key], selected),
+            "profile_changes": profile_changes(saved, selected),
             "resources": settings.resources.model_dump(),
             "execution": None,
             "resource_retries": 0,
