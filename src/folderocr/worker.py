@@ -175,7 +175,7 @@ def preflight_job(db, paths, job, cleaned, profile, work, update):
         if target.exists():
             raise FileExistsError(f"Reserved destination already exists: {target}")
 
-    stamp = {"version": 5, "input": sha256(cleaned), "profile": profile.model_dump()}
+    stamp = {"version": 6, "input": sha256(cleaned), "profile": profile.model_dump()}
     receipt = work / "preflight.json"
     converted = work / "preflight-output.pdf"
     draft = work / "preflight-draft.pdf"

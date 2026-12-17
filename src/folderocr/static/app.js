@@ -177,7 +177,7 @@ const help = {
   image_mode:
     "Preserve retains original image streams. Lossless optimizes without changing decoded pixels. Custom enables color conversion, downsampling and codec controls; these can change the image.",
   color:
-    "Output image color and bit depth. RGB supports up to 16,777,216 colors; palettes limit the image to the selected number of colors. Grayscale offers 256 or 16 shades; black and white offers 2. Fewer colors do not guarantee smaller files. For scanned paper, JPEG can be smaller than palette + Flate. With JPEG/JPEG 2000, reduced colors are expanded to RGB or grayscale before encoding, and lossy encoding can introduce additional colors. Color reduction changes pixels even with a lossless codec.",
+    "Output image color and bit depth. RGB supports up to 16,777,216 colors; palettes limit the image to the selected number of colors. Grayscale offers 256 or 16 shades; black and white offers 2. Fewer colors do not guarantee smaller files. For scanned paper, JPEG can be smaller than palette + Flate. JPEG 2000 stores 16-shade grayscale as a true 4-bit channel. Standard JPEG uses an 8-bit grayscale channel. Reduced-color palettes expand to RGB with either JPEG codec, and lossy encoding can introduce additional colors. Color reduction changes pixels even with a lossless codec.",
   codec:
     "Image encoding. JPEG and JPEG 2000 are lossy; Flate is lossless; Group 4 is lossless for 1-bit black-and-white. Auto selects Group 4 for black-and-white and Flate otherwise. File size depends on the image.",
   output_dpi:
@@ -185,7 +185,7 @@ const help = {
   jpeg_quality:
     "JPEG quality from 1 to 100. Lower = more compression and smaller files, but more visible artifacts. Higher = better quality and usually larger files. Only affects JPEG output. Try 60 for a starting point or 30 for stronger compression; inspect fine text in preview.",
   jpeg2000_ratio:
-    "User-defined ratio from 1 to 200, including decimals. Higher = stronger compression, smaller images and less detail. 120 is a less aggressive reference; 200 gave the smallest tested color scans. The ratio is relative to uncompressed pixels, not the original PDF size. This is always lossy, even at 1. JPEG quality and subsampling do not apply. Preview faint text and thin lines before saving.",
+    "User-defined ratio from 1 to 200, including decimals. Higher = stronger compression, smaller images and less detail. 120 is a less aggressive reference; 200 gave the smallest tested color scans. The ratio is relative to uncompressed pixels at the selected bit depth. For a similar size target, use about half the 8-bit grayscale ratio with 4-bit grayscale. This is always lossy, even at 1. JPEG quality and subsampling do not apply. Preview faint text and thin lines before saving.",
   jpeg_subsampling:
     "JPEG color detail: 444 keeps full detail; 422 reduces it; 420 reduces it further. More reduction usually = smaller files, but colored text and lines may blur. No benefit for grayscale.",
   flate_level:

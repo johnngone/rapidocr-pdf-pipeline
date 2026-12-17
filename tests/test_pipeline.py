@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -219,6 +220,7 @@ def test_checkpoint_resume_and_cancel(paths, db):
         ("gray8", "jpeg", 8, "/DCTDecode"),
         ("palette64", "jpeg", 8, "/DCTDecode"),
         ("gray4", "jpeg", 8, "/DCTDecode"),
+        ("gray4", "jpeg2000", 4, "/JPXDecode"),
         ("rgb", "jpeg2000", 8, "/JPXDecode"),
         ("palette64", "jpeg2000", 8, "/JPXDecode"),
         ("gray4", "flate", 4, "/FlateDecode"),
@@ -231,6 +233,8 @@ def test_checkpoint_resume_and_cancel(paths, db):
     ],
 )
 def test_image_conversion(tmp_path, color, codec, bits, filter_):
+    if (color, codec) == ("gray4", "jpeg2000") and not shutil.which("opj_compress"):
+        pytest.skip("OpenJPEG tools are not installed")
     src, dest = tmp_path / "source.pdf", tmp_path / "out.pdf"
     make_pdf(src, image=True)
     optimize_images(
@@ -243,6 +247,11 @@ def test_image_conversion(tmp_path, color, codec, bits, filter_):
     with pikepdf.open(dest) as d:
         obj = next(iter(d.pages[0].images.values()))
         assert obj.BitsPerComponent == bits and str(obj.Filter) == filter_
+        if (color, codec) == ("gray4", "jpeg2000"):
+            codestream = obj.read_raw_bytes()
+            assert codestream[:4] == b"\xff\x4f\xff\x51"
+            assert codestream[40:43] == b"\x00\x01\x03"
+            assert str(obj.ColorSpace) == "/DeviceGray"
         assert obj.Width <= 417 and obj.Height <= 556
         if color.startswith("palette") and codec == "flate":
             assert int(obj.ColorSpace[2]) + 1 == int(color.removeprefix("palette"))
@@ -548,12 +557,15 @@ def test_preflight_destination_failure_before_ocr(paths, db, monkeypatch):
     assert not list(paths.output.rglob(".ocr-preflight-*"))
 
 
-def test_rebuild_with_jpeg2000(paths, db):
+@pytest.mark.parametrize("color, bits", [("palette64", 8), ("gray4", 4)])
+def test_rebuild_with_jpeg2000(paths, db, color, bits):
+    if color == "gray4" and not shutil.which("opj_compress"):
+        pytest.skip("OpenJPEG tools are not installed")
     profile = Profile(
         name="Compressed",
         image_mode="custom",
         existing_text="rebuild",
-        color="palette64",
+        color=color,
         codec="jpeg2000",
         jpeg2000_ratio=80,
         output_dpi=300,
@@ -566,6 +578,7 @@ def test_rebuild_with_jpeg2000(paths, db):
     with pikepdf.open(completed["outputs"]["pdf"]) as pdf:
         assert any(
             str(obj.get("/Filter")) == "/JPXDecode"
+            and obj.get("/BitsPerComponent") == bits
             for obj in pdf.objects
             if isinstance(obj, pikepdf.Stream)
         )
@@ -573,15 +586,26 @@ def test_rebuild_with_jpeg2000(paths, db):
         pdf[0].render().to_pil()
 
 
-def test_unavailable_jpeg2000_fails_before_ocr(paths, db, monkeypatch):
+@pytest.mark.parametrize(
+    "color, message",
+    [
+        ("preserve", "JPEG2000 encoding is unavailable"),
+        ("gray4", "requires opj_compress"),
+    ],
+)
+def test_unavailable_jpeg2000_fails_before_ocr(paths, db, monkeypatch, color, message):
     from PIL import features
 
-    profile = Profile(name="Compressed", image_mode="custom", codec="jpeg2000")
+    profile = Profile(
+        name="Compressed", image_mode="custom", color=color, codec="jpeg2000"
+    )
     db.save_profile("compressed", profile)
     job = enqueue(paths, db, image=True, profile="compressed")
     calls = FakeEngine.calls
     monkeypatch.setattr(features, "check", lambda feature: False)
-    with pytest.raises(ValueError, match="JPEG2000 encoding is unavailable"):
+    if color == "gray4":
+        monkeypatch.setattr(shutil, "which", lambda command: None)
+    with pytest.raises(ValueError, match=message):
         process_job(job["id"], paths, engine_factory=FakeEngine)
     assert FakeEngine.calls == calls
     assert Path(job["source"]).exists()

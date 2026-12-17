@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.17
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.6.0
 ```
 
 | Mount | Purpose |
@@ -58,7 +58,7 @@ Final PDF saving combines page content into compressed streams and compresses em
 
 For color scans, start with **Custom > RGB > JPEG** at a maximum of 300 DPI. Lower JPEG quality means stronger compression. **JPEG 2000 (lossy)** exposes a separate ratio from 1 to 200: higher means stronger compression and potentially less detail. The ratio refers to uncompressed image samples, not a promised PDF-size reduction. JPEG quality/subsampling do not apply to JPEG 2000; unrelated controls are disabled. Docker builds verify JPEG 2000 encoder availability, and preflight checks encoder availability and image structures before OCR. Output compression then runs concurrently with OCR, using the original-quality source for recognition and compressing images only once. Both must succeed before publishing. DPI checks read PDF placement operators without decoding image pixels; job details include separate image-structure and page-preparation timings.
 
-Palettes and 16-shade grayscale can also be combined with JPEG or JPEG 2000. Color reduction happens first, then pixels expand to RGB or 8-bit grayscale for encoding. Lossy encoding can introduce additional colors; the result is not a strict indexed palette. Fewer colors can reduce quality without reducing size. Auto still uses Flate for color and grayscale, or Group 4 for bilevel images. Existing image layers, including 1-bit detail, are preserved when supported; lower-resolution backgrounds are not upsampled to the DPI ceiling.
+**16-shade grayscale + JPEG 2000** uses OpenJPEG to write a native 4-bit channel. At the same ratio, it targets roughly half the bytes of 8-bit grayscale for the same number of pixels. For a similar size target to 8-bit ratio 100, start with 4-bit ratio 50. Standard JPEG stores 16-shade grayscale in an 8-bit channel. Palettes expand to RGB with either JPEG codec and can gain additional colors during lossy encoding. Auto still uses Flate for color and grayscale, or Group 4 for bilevel images. Existing image layers, including 1-bit detail, are preserved when supported; lower-resolution backgrounds are not upsampled to the DPI ceiling.
 
 Run `python tools/compression_benchmark.py SOURCE.pdf artifacts/compression-comparison` for a local comparison without OCR. It compares six distributed pages, records size, encoding time and pixel similarity, and produces full-document candidates for the smallest tested RGB JPEG, reduced-color, and RGB JPEG 2000 settings, plus JPEG 2000 ratio 120 as a less aggressive reference. Open the generated `index.html` to compare previews and detail crops. PSNR is not a legibility test; review fine lines before selecting aggressive compression. Reports and source documents stay in ignored artifacts. Add `--rebuild` to compare a source with unsupported masks: every page is rendered at 300 DPI first, which preserves visible masking but rasterizes native text and vectors. The exported profile selects Rebuild pages for that comparison.
 
@@ -174,7 +174,7 @@ Back up `/data` with the app stopped, plus output/originals as appropriate. JSON
 
 ## Development and validation
 
-Python 3.12+ is required. Create a virtual environment, then:
+Python 3.12+ is required. For native 4-bit JPEG 2000, install OpenJPEG tools (`libopenjp2-tools` on Debian/Ubuntu) and make `opj_compress` available on PATH. The Docker image includes it. Create a virtual environment, then:
 
 ```sh
 python -m pip install -r requirements/cpu.txt -r requirements/test.txt
@@ -198,7 +198,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.5.17`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.6.0`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 
@@ -243,4 +243,4 @@ chmod u+rwx ./folders/*
 docker compose up -d --force-recreate
 ```
 
-Suspiciously sparse recognition in a long text box triggers one recognition-only retry on the original crop, bypassing line-orientation classification. A replacement must have at least the original confidence and plausible text density. Unresolved lines retain their recognition and orientation, report a warning, and have bounded text stretching in the PDF and dashboard review. Ordinary lines keep their existing processing path; genuine rotated labels remain supported.
+Suspiciously sparse recognition in a long text box triggers one recognition-only retry on the original crop, bypassing line-orientation classification. A replacement must have at least the original confidence and plausible text density. Unresolved lines retain their recognition and orientation, report a warning, and have bounded text stretching in the PDF and dashboard review. Ordinary lines keep their existing processing path; genuine rotated labels remain supported. Weak classifier-flipped text can also trigger a comparison of both orientations on the same crop. Strong results and numeric-only labels are excluded. A replacement needs substantial alphabetic text, recognition confidence of at least 0.95, a margin of at least 0.12 over the opposite orientation, no reduction in letter/digit count, and plausible text density. Short mixed codes are eligible only in long boxes, and cannot replace text unless the replacement passes the same alphabetic-content check. Retried lines record the original text, confidence, and orientation in the JSON metadata. If a clearly stronger alternate falls short of the acceptance checks, the original stays searchable and the alternate is available in the review tooltip and JSON. The viewer caps glyph stretching for unresolved flips without changing PDF text placement.

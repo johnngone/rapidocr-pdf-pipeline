@@ -142,7 +142,10 @@ def test_sparse_line_retry_preserves_geometry_and_requires_confident_full_result
             return [image]
 
         def recognize_txt(self, crops):
-            return SimpleNamespace(txts=[candidate], scores=[confidence])
+            return SimpleNamespace(
+                txts=[candidate, "Roun"] if len(crops) == 2 else [candidate],
+                scores=[confidence, 0.74] if len(crops) == 2 else [confidence],
+            )
 
     engine = object.__new__(Engine)
     engine.ocr = OCR()
@@ -191,3 +194,97 @@ def test_unresolved_line_stretch_is_bounded_in_pdf():
         doc.close()
     assert widths[0] > 300
     assert widths[1] < 100
+
+
+@pytest.mark.parametrize(
+    "text,score,normal,normal_score,rotated_score,change,called",
+    [
+        ("Bad reading", 0.65, "Complete inspection label", 0.99, 0.66, True, True),
+        ("Bad reading", 0.65, "Complete inspection label", 0.94, 0.66, False, True),
+        ("Partly readable relay label", 0.65, "TEXT", 0.99, 0.60, False, True),
+        ("Bad reading", 0.65, "Complete inspection label", 0.99, 0.90, False, True),
+        ("Strong original", 0.97, "Different text", 0.99, 0.70, False, False),
+        ("69", 0.65, "96", 0.99, 0.60, False, False),
+        ("AB12", 0.65, "CD12", 0.99, 0.60, False, False),
+        ("Bad reading", 0.65, "", 0.99, 0.60, False, True),
+    ],
+)
+def test_orientation_comparison_protects_strong_numeric_and_ambiguous_results(
+    text, score, normal, normal_score, rotated_score, change, called
+):
+    from types import SimpleNamespace
+    from folderocr.engine import Engine
+
+    q = np.array([[0, 0], [110, 0], [110, 20], [0, 20]], dtype=float)
+
+    class OCR:
+        crop_flips = [True]
+        calls = 0
+
+        def __call__(self, image):
+            return SimpleNamespace(boxes=[q], txts=[text], scores=[score])
+
+        def crop_text_regions(self, image, boxes):
+            return [image]
+
+        def recognize_txt(self, crops):
+            self.calls += 1
+            assert len(crops) == 2
+            return SimpleNamespace(
+                txts=[normal, text], scores=[normal_score, rotated_score]
+            )
+
+    e = object.__new__(Engine)
+    e.ocr = OCR()
+    e.device = "cpu"
+    line = e.recognize(np.zeros((20, 110, 3), dtype=np.uint8))[0]
+    assert bool(e.ocr.calls) == called
+    assert line["text"] == (normal if change else text)
+    assert np.allclose(line["quad"], q if change else np.roll(q, -2, axis=0))
+    if called:
+        assert line["orientation_changed"] == change
+        assert line["orientation_original"] == dict(
+            text=text, confidence=score, flipped=True
+        )
+    if called and normal and not change and normal_score - rotated_score >= 0.12:
+        assert line["orientation_alternate"] == {
+            "text": normal,
+            "confidence": normal_score,
+        }
+    else:
+        assert "orientation_alternate" not in line
+
+
+@pytest.mark.parametrize(
+    "original,candidate,changed",
+    [
+        ("1 #x4w44", "One complete switch assembly", True),
+        ("AB12", "AB12", False),
+        ("123456", "Different alphabetic label", False),
+    ],
+)
+def test_wide_boxes_allow_truncated_text_but_do_not_replace_numeric_or_code_results(
+    original, candidate, changed
+):
+    from types import SimpleNamespace
+    from folderocr.engine import Engine
+
+    q = np.array([[0, 0], [300, 0], [300, 20], [0, 20]], dtype=float)
+
+    class OCR:
+        crop_flips = [True]
+
+        def __call__(self, image):
+            return SimpleNamespace(boxes=[q], txts=[original], scores=[0.65])
+
+        def crop_text_regions(self, image, boxes):
+            return [image]
+
+        def recognize_txt(self, crops):
+            return SimpleNamespace(txts=[candidate, original], scores=[0.99, 0.65])
+
+    e = object.__new__(Engine)
+    e.ocr = OCR()
+    e.device = "cpu"
+    result = e.recognize(np.zeros((20, 300, 3), dtype=np.uint8))[0]
+    assert result["text"] == (candidate if changed else original)

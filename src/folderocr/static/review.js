@@ -79,6 +79,8 @@ function render(record, number) {
     if (top < 0.1 || height < 0.1) continue;
     let u = [(q[1][0] - q[0][0]) / top, (q[1][1] - q[0][1]) / top],
       v = [(q[3][0] - q[0][0]) / height, (q[3][1] - q[0][1]) / height];
+    const unresolvedFlip = line.orientation_original?.flipped && !line.orientation_changed;
+    const alternate = line.orientation_alternate;
     let text = svgEl(
       "text",
       {
@@ -87,22 +89,31 @@ function render(record, number) {
         y: height * 0.82,
         "font-family": "sans-serif",
         "font-size": height,
-        textLength: line.warning && line.origin === "ocr"
-          ? Math.min(top, height * Math.max(line.text.trim().length, 1) * 1.2)
-          : top,
         lengthAdjust: "spacingAndGlyphs",
         fill: line.origin === "native" ? "#124f75" : "#151a1e",
       },
       line.text,
     );
+    out.append(text);
+    let fittedWidth = top;
+    const naturalWidth = unresolvedFlip ? text.getComputedTextLength() : 0;
+    if (naturalWidth > 0) fittedWidth = Math.min(fittedWidth, naturalWidth * 2);
+    if (line.warning && line.origin === "ocr") {
+      fittedWidth = Math.min(fittedWidth, height * Math.max(line.text.trim().length, 1) * 1.2);
+    }
+    text.setAttribute("textLength", fittedWidth);
+    const note = alternate
+      ? ` · Possible orientation error. Alternate (${Math.round(alternate.confidence * 100)}%): ${alternate.text}`
+      : fittedWidth < top && unresolvedFlip
+        ? " · Uncertain orientation. Preview stretching limited."
+        : "";
     text.append(
       svgEl(
         "title",
         {},
-        `${line.origin} · ${line.confidence == null ? "native" : Math.round(line.confidence * 100) + "%"}${line.warning ? " - " + line.warning : ""}`,
+        `${line.origin} · ${line.confidence == null ? "native" : Math.round(line.confidence * 100) + "%"}${line.warning ? " - " + line.warning : ""}${note}`,
       ),
     );
-    out.append(text);
     if ($("#boxes").checked) {
       out.append(
         svgEl("polygon", {

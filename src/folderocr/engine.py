@@ -250,7 +250,51 @@ class Engine:
                 q = np.roll(q, -1, axis=0)
             flipped = i < len(self.ocr.crop_flips) and self.ocr.crop_flips[i]
             retried = sparse_line(str(text), q)
-            if retried:
+            original = {
+                "text": str(text),
+                "confidence": float(score),
+                "flipped": bool(flipped),
+            }
+            alternate = None
+            # Short numeric labels and strong recognition retain their original result.
+            compare_orientation = (
+                flipped
+                and score < 0.90
+                and any(c.isalpha() for c in str(text))
+                and (
+                    sum(c.isalpha() for c in str(text)) >= 4
+                    or np.linalg.norm(q[1] - q[0]) >= 8 * np.linalg.norm(q[3] - q[0])
+                )
+            )
+            if compare_orientation:
+                crop = self.ocr.crop_text_regions(
+                    image, np.asarray([quad], dtype=np.float32)
+                )[0]
+                pair = self.ocr.recognize_txt(
+                    [crop, np.ascontiguousarray(np.rot90(crop, 2))]
+                )
+                retried = True
+                if (
+                    pair.txts
+                    and len(pair.txts) == 2
+                    and pair.txts[0].strip()
+                    and pair.scores[0] - pair.scores[1] >= 0.12
+                ):
+                    alternative, confidence = pair.txts[0], pair.scores[0]
+                    if (
+                        confidence >= 0.95
+                        and sum(c.isalpha() for c in alternative) >= 4
+                        and sum(c.isalnum() for c in alternative)
+                        >= sum(c.isalnum() for c in str(text))
+                        and not sparse_line(alternative, q)
+                    ):
+                        text, score, flipped = alternative, confidence, False
+                    else:
+                        alternate = {
+                            "text": alternative,
+                            "confidence": float(confidence),
+                        }
+            elif retried:
                 # Re-extract the original crop; do not run detection or classification again.
                 crop = self.ocr.crop_text_regions(
                     image, np.asarray([quad], dtype=np.float32)
@@ -271,7 +315,18 @@ class Engine:
                     "confidence": float(score),
                     "quad": q.tolist(),
                     "origin": "ocr",
-                    **({"orientation_retry": True} if retried else {}),
+                    **({"orientation_alternate": alternate} if alternate else {}),
+                    **(
+                        {
+                            "orientation_retry": True,
+                            "orientation_original": original,
+                            "orientation_changed": bool(
+                                original["flipped"] != bool(flipped)
+                            ),
+                        }
+                        if retried
+                        else {}
+                    ),
                     **(
                         {
                             "warning": "Sparse recognition in a long text box; display stretching limited"

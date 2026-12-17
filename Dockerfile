@@ -28,9 +28,10 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint
 RUN chmod 755 /usr/local/bin/entrypoint
 
 FROM application AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends libopenjp2-tools && rm -rf /var/lib/apt/lists/*
 COPY --link --from=gpu /opt/gpu /opt/gpu
 COPY --link --from=models /opt/models /opt/models
-ARG VERSION=0.5.17
+ARG VERSION=0.6.0
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="RapidOCR PDF Pipeline" \
       org.opencontainers.image.source="https://github.com/johnngone/rapidocr-pdf-pipeline" \

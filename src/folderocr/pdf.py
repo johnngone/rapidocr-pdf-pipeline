@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import io
 import math
+import shutil
+import subprocess
+import tempfile
 import zlib
 from functools import lru_cache
 from pathlib import Path
@@ -376,6 +379,55 @@ def _packed4(values):
     return ((values[:, ::2] << 4) | values[:, 1::2]).tobytes()
 
 
+def _openjpeg_encoder():
+    encoder = shutil.which("opj_compress")
+    if not encoder:
+        raise ValueError(
+            "4-bit grayscale JPEG 2000 requires opj_compress (OpenJPEG tools)"
+        )
+    return encoder
+
+
+def _encode_gray4_jpeg2000(levels, ratio):
+    encoder = _openjpeg_encoder()
+    height, width = levels.shape
+    # OpenJPEG requires fewer wavelet resolutions on small images.
+    resolutions = min(6, min(width, height).bit_length())
+    with tempfile.TemporaryDirectory(prefix="ocr-jpeg2000-") as directory:
+        source = Path(directory) / "pixels.raw"
+        target = Path(directory) / "image.j2k"
+        # The raw reader takes one byte per sample for precisions up to 8 bits.
+        source.write_bytes(levels.tobytes())
+        result = subprocess.run(
+            [
+                encoder,
+                "-i",
+                str(source),
+                "-o",
+                str(target),
+                "-F",
+                f"{width},{height},1,4,u",
+                "-I",
+                "-r",
+                str(ratio),
+                "-n",
+                str(resolutions),
+                "-threads",
+                "1",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode or not target.is_file():
+            detail = result.stderr.strip() or result.stdout.strip()
+            raise ValueError(f"4-bit JPEG 2000 encoding failed: {detail}")
+        codestream = target.read_bytes()
+    # The first SIZ segment declares the component count and precision.
+    if codestream[:4] != b"\xff\x4f\xff\x51" or codestream[40:43] != b"\x00\x01\x03":
+        raise ValueError("OpenJPEG did not produce an unsigned 4-bit grayscale image")
+    return codestream
+
+
 def _replace_image(pdf, obj, image, profile):
     from pikepdf import Name, Array, String, Dictionary
 
@@ -398,6 +450,7 @@ def _replace_image(pdf, obj, image, profile):
         )
     if image.mode not in {"RGB", "L", "P", "1"}:
         image = image.convert("RGB")
+    gray4 = None
     if mode == "gray4":
         levels = image
         if profile.dither:
@@ -410,15 +463,15 @@ def _replace_image(pdf, obj, image, profile):
                 .quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
                 .convert("L")
             )
-        image = Image.fromarray(
-            (np.rint(np.asarray(levels, dtype=float) / 17) * 17).astype(np.uint8)
-        )
+        gray4 = np.asarray(levels.point([round(value / 17) for value in range(256)]))
     codec = profile.codec
     if codec == "auto":
         codec = "g4" if image.mode == "1" else "flate"
     bpc = 8
     cs = Name.DeviceRGB if image.mode == "RGB" else Name.DeviceGray
     if codec == "jpeg":
+        if gray4 is not None:
+            image = Image.fromarray(gray4 * 17)
         if image.mode not in {"RGB", "L"}:
             image = image.convert("RGB" if image.mode == "P" else "L")
         buf = io.BytesIO()
@@ -430,6 +483,9 @@ def _replace_image(pdf, obj, image, profile):
             optimize=True,
         )
         raw, filter_name, parms = buf.getvalue(), Name.DCTDecode, None
+    elif codec == "jpeg2000" and gray4 is not None:
+        raw = _encode_gray4_jpeg2000(gray4, profile.jpeg2000_ratio)
+        filter_name, parms, bpc = Name.JPXDecode, None, 4
     elif codec == "jpeg2000":
         from PIL import features
 
@@ -463,11 +519,9 @@ def _replace_image(pdf, obj, image, profile):
             parms = Dictionary({str(k): v for k, v in p.items()})
         filter_name, bpc = Name.CCITTFaxDecode, 1
     else:
-        if mode == "gray4":
+        if gray4 is not None:
             bpc = 4
-            raw = _packed4(
-                np.rint(np.asarray(image, dtype=float) / 17).astype(np.uint8)
-            )
+            raw = _packed4(gray4)
         elif image.mode == "P":
             colors = (
                 int(mode.removeprefix("palette")) if mode.startswith("palette") else 256
@@ -629,10 +683,15 @@ def image_processing_plan(source, profile):
 
 def validate_image_processing(source, profile):
     if profile.image_mode == "custom" and profile.codec == "jpeg2000":
-        from PIL import features
+        if profile.color == "gray4":
+            _openjpeg_encoder()
+        else:
+            from PIL import features
 
-        if not features.check("jpg_2000"):
-            raise ValueError("JPEG2000 encoding is unavailable in this Pillow build")
+            if not features.check("jpg_2000"):
+                raise ValueError(
+                    "JPEG2000 encoding is unavailable in this Pillow build"
+                )
     if profile.image_mode != "custom" or profile.existing_text == "rebuild":
         return []
     return image_processing_plan(source, profile)[2]
