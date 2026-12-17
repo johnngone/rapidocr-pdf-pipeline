@@ -1,4 +1,3 @@
-- Keep the encoded JPEG when importing compatible scans with EXIF rotation or mirroring. The PDF applies the orientation without inflating the image into a lossless raster, and Preserve keeps the original JPEG in the searchable output.
-- Choose a separate saved profile for watched-folder OCR under Settings > Queue. The default follows the dashboard profile, and deleting the separate profile restores that default for future drops.
+Include the JBIG2 decoder required to recompress embedded JBIG2 images. This fixes image-conversion failures reporting `jbig2dec - not installed or not found`. The Docker build now verifies that the decoder runs.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.15` after publishing completes.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.16` after publishing completes.
