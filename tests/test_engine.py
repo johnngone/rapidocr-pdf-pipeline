@@ -111,3 +111,83 @@ def test_gpu_memory_failure_has_actionable_message():
     with pytest.raises(GPUError, match="Reduce OCR workers") as caught:
         engine.recognize(np.zeros((2, 2, 3), dtype=np.uint8))
     assert isinstance(caught.value.__cause__, RuntimeError)
+
+
+@pytest.mark.parametrize("flipped", [False, True])
+@pytest.mark.parametrize(
+    "candidate,confidence,resolved",
+    [
+        ("Round head iron rivet standard hardware", 0.98, True),
+        ("Roun", 0.95, False),
+        ("Round head iron rivet standard hardware", 0.60, False),
+    ],
+)
+def test_sparse_line_retry_preserves_geometry_and_requires_confident_full_result(
+    flipped, candidate, confidence, resolved
+):
+    from types import SimpleNamespace
+    from folderocr.engine import Engine
+
+    q = np.array([[5, 10], [311, 10], [311, 25], [5, 25]], dtype=float)
+    result = SimpleNamespace(boxes=[q], txts=["Roun   "], scores=[0.74])
+
+    class OCR:
+        crop_flips = [flipped]
+
+        def __call__(self, image):
+            return result
+
+        def crop_text_regions(self, image, boxes):
+            assert np.allclose(boxes[0], q)
+            return [image]
+
+        def recognize_txt(self, crops):
+            return SimpleNamespace(txts=[candidate], scores=[confidence])
+
+    engine = object.__new__(Engine)
+    engine.ocr = OCR()
+    engine.device = "cpu"
+    line = engine.recognize(np.zeros((30, 320, 3), dtype=np.uint8))[0]
+    assert line["orientation_retry"]
+    assert ("warning" not in line) == resolved
+    assert line["text"] == (candidate if resolved else "Roun   ")
+    assert np.allclose(
+        line["quad"], q if resolved or not flipped else np.roll(q, -2, axis=0)
+    )
+
+
+@pytest.mark.parametrize(
+    "text,quad",
+    [
+        ("Regular horizontal line", [[0, 0], [200, 0], [200, 15], [0, 15]]),
+        ("Actual upside down text", [[200, 15], [0, 15], [0, 0], [200, 0]]),
+        ("Vertical label", [[15, 0], [15, 150], [0, 150], [0, 0]]),
+        ("123", [[0, 0], [20, 0], [20, 15], [0, 15]]),
+        ("????", [[0, 0], [60, 0], [60, 15], [0, 15]]),
+    ],
+)
+def test_sparse_guard_leaves_normal_scripts_and_orientations_alone(text, quad):
+    from folderocr.engine import sparse_line
+
+    assert not sparse_line(text, quad)
+
+
+def test_unresolved_line_stretch_is_bounded_in_pdf():
+    import pymupdf as fitz
+    from folderocr.pdf import add_text
+
+    widths = []
+    for warning in [False, True]:
+        doc = fitz.open()
+        page = doc.new_page(width=400, height=100)
+        line = dict(
+            text="Roun", origin="ocr", quad=[[10, 10], [316, 10], [316, 25], [10, 25]]
+        )
+        if warning:
+            line["warning"] = "Sparse recognition"
+        add_text(page, [line], invisible=False)
+        span = page.get_text("dict")["blocks"][0]["lines"][0]["spans"][0]
+        widths.append(span["bbox"][2] - span["bbox"][0])
+        doc.close()
+    assert widths[0] > 300
+    assert widths[1] < 100

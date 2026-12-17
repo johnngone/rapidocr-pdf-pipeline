@@ -285,6 +285,8 @@ def add_text(page, lines, invisible=True):
             inserted.add(name)
         size = height / (font.ascender - font.descender)
         sx = width / max(font.text_length(text, fontsize=size), 0.01)
+        if line.get("warning") and line["origin"] == "ocr":
+            sx = min(sx, 2.0)
         point = fitz.Point(*(quad[0] + v * size * font.ascender))
         matrix = fitz.Matrix(u[0] * sx, -u[1] * sx, -v[0], v[1], 0, 0)
         page.insert_text(

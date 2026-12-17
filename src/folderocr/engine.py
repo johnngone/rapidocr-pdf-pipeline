@@ -25,6 +25,13 @@ def orientation_crop(image, model_shape):
     return image[:, left : left + keep_width]
 
 
+def sparse_line(text, quad):
+    """Catch severe under-recognition, independent of line direction or script."""
+    q = np.asarray(quad, dtype=float)
+    ratio = np.linalg.norm(q[1] - q[0]) / max(np.linalg.norm(q[3] - q[0]), 0.1)
+    return ratio >= 8 and ratio > 2.5 * max(len("".join(text.split())), 1)
+
+
 def model_status(directory: Path, verify=False):
     manifest = json.loads((Path(__file__).parent / "models/manifest.json").read_text())
     checks = {}
@@ -241,7 +248,22 @@ class Engine:
             height = max(np.linalg.norm(q[3] - q[0]), np.linalg.norm(q[2] - q[1]))
             if height >= 1.5 * width:
                 q = np.roll(q, -1, axis=0)
-            if i < len(self.ocr.crop_flips) and self.ocr.crop_flips[i]:
+            flipped = i < len(self.ocr.crop_flips) and self.ocr.crop_flips[i]
+            retried = sparse_line(str(text), q)
+            if retried:
+                # Re-extract the original crop; do not run detection or classification again.
+                crop = self.ocr.crop_text_regions(
+                    image, np.asarray([quad], dtype=np.float32)
+                )
+                retry = self.ocr.recognize_txt(crop)
+                if (
+                    retry.txts
+                    and retry.scores[0] >= score
+                    and not sparse_line(retry.txts[0], q)
+                ):
+                    text, score, flipped = retry.txts[0], retry.scores[0], False
+            unresolved = sparse_line(str(text), q)
+            if flipped:
                 q = np.roll(q, -2, axis=0)
             lines.append(
                 {
@@ -249,6 +271,14 @@ class Engine:
                     "confidence": float(score),
                     "quad": q.tolist(),
                     "origin": "ocr",
+                    **({"orientation_retry": True} if retried else {}),
+                    **(
+                        {
+                            "warning": "Sparse recognition in a long text box; display stretching limited"
+                        }
+                        if unresolved
+                        else {}
+                    ),
                 }
             )
         return lines

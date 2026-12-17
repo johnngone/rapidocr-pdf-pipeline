@@ -97,6 +97,8 @@ class PageProcessor:
             ocr_seconds = time.perf_counter() - begin
             metadata = self.engine.metadata
             for line in ocr_lines:
+                if line.get("warning"):
+                    warnings.append(f"Page {number}: {line['warning']}")
                 line["quad"] = affine(line["quad"], inverse)
         if not existing and not ocr_lines:
             warnings.append(f"Page {number}: no text recognized")

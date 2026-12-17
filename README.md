@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.16
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.17
 ```
 
 | Mount | Purpose |
@@ -198,7 +198,7 @@ CI runs synthetic tests, actual CPU OCR, browser acceptance, a Linux container b
 
 ## Releases and privacy
 
-Release tags use semantic versions, for example `v0.5.16`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
+Release tags use semantic versions, for example `v0.5.17`. Update the package version, `__version__`, UI version, Compose/Unraid tags and release notes together. Push a new version tag only after review. Application checks and Docker building run in parallel after a shared version check. The Docker job waits for successful application checks after its CPU container smoke test, retaining the same local builder for publishing and cache upload. The release workflow gates publishing on tests and the CPU container check, then publishes to GHCR and creates a GitHub release with Compose, Unraid, image digest and asset checksums. Exact version tags are not intentionally overwritten; minor and `latest` tags track newer releases. Pin the published digest for immutable deployments. Image attestations include an SBOM and minimal build provenance.
 
 For a first GHCR publication, GitHub may require setting the package visibility to **Public** to allow anonymous pulls. The workflow uses GitHub's short-lived token; no registry secret belongs in the repository. Source builds use `docker build -t rapidocr-pdf-pipeline .`.
 
@@ -242,3 +242,5 @@ chown -R 1000:1000 ./folders/*
 chmod u+rwx ./folders/*
 docker compose up -d --force-recreate
 ```
+
+Suspiciously sparse recognition in a long text box triggers one recognition-only retry on the original crop, bypassing line-orientation classification. A replacement must have at least the original confidence and plausible text density. Unresolved lines retain their recognition and orientation, report a warning, and have bounded text stretching in the PDF and dashboard review. Ordinary lines keep their existing processing path; genuine rotated labels remain supported.

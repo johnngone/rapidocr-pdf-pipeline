@@ -1,3 +1,3 @@
-Include the JBIG2 decoder required to recompress embedded JBIG2 images. This fixes image-conversion failures reporting `jbig2dec - not installed or not found`. The Docker build now verifies that the decoder runs.
+Retry severely under-recognized long lines without line-orientation classification. Accept only a plausible result with equal or higher recognition confidence. Preserve normal text and genuine rotated labels; warn and limit text stretching for unresolved suspicious lines in searchable PDFs and dashboard review.
 
-Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.16` after publishing completes.
+Pull `ghcr.io/johnngone/rapidocr-pdf-pipeline:0.5.17` after publishing completes.

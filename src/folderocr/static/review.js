@@ -87,7 +87,9 @@ function render(record, number) {
         y: height * 0.82,
         "font-family": "sans-serif",
         "font-size": height,
-        textLength: top,
+        textLength: line.warning && line.origin === "ocr"
+          ? Math.min(top, height * Math.max(line.text.trim().length, 1) * 1.2)
+          : top,
         lengthAdjust: "spacingAndGlyphs",
         fill: line.origin === "native" ? "#124f75" : "#151a1e",
       },
@@ -97,7 +99,7 @@ function render(record, number) {
       svgEl(
         "title",
         {},
-        `${line.origin} · ${line.confidence == null ? "native" : Math.round(line.confidence * 100) + "%"}`,
+        `${line.origin} · ${line.confidence == null ? "native" : Math.round(line.confidence * 100) + "%"}${line.warning ? " - " + line.warning : ""}`,
       ),
     );
     out.append(text);
