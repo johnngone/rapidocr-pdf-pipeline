@@ -41,7 +41,7 @@ def create_app(paths: Paths | None = None, background=True):
         yield
         service.stop()
 
-    app = FastAPI(title="PDF Folder OCR", version="0.6.0", lifespan=lifespan)
+    app = FastAPI(title="PDF Folder OCR", version="0.6.1", lifespan=lifespan)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=PACKAGE / "templates")
@@ -352,6 +352,10 @@ def create_app(paths: Paths | None = None, background=True):
         value = get_job(job_id)
         if kind == "original":
             source = original_source(value)
+        elif kind == "original-archive":
+            source = Path(value.get("archive") or "")
+            if value["state"] != "completed" or source.suffix.lower() != ".7z":
+                raise HTTPException(404, "Original 7z archive is not available")
         elif kind in {"pdf", "text", "json"}:
             source = Path(value.get("outputs", {}).get(kind, "__not_available__"))
         else:

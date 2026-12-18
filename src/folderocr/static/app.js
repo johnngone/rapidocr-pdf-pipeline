@@ -931,8 +931,11 @@ function renderJobs(jobs) {
         text: "Text",
         json: "Coordinates",
         original: "Original",
+        "original-archive": "Original (.7z)",
       })) {
-        if (kind !== "original" && !j.outputs?.[kind]) continue;
+        if (kind === "original-archive") {
+          if (!j.archive?.toLowerCase().endsWith(".7z")) continue;
+        } else if (kind !== "original" && !j.outputs?.[kind]) continue;
         let a = el("a", label);
         a.href = `/api/jobs/${j.id}/download/${kind}`;
         actions.append(a);

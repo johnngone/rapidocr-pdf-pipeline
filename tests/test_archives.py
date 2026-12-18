@@ -36,6 +36,12 @@ def test_archive_original_review_and_reprocess(paths, db, level):
     assert sha256(restored) == expected
     app = create_app(paths, background=False)
     with TestClient(app) as client:
+        downloaded = client.get(f"/api/jobs/{job['id']}/download/original-archive")
+        assert downloaded.status_code == 200
+        assert downloaded.content == archive.read_bytes()
+        assert archive.name in downloaded.headers["content-disposition"]
+        original = client.get(f"/api/jobs/{job['id']}/download/original")
+        assert original.status_code == 200 and original.content == restored.read_bytes()
         # Source rendering must extract the original rather than opening 7z as PDF.
         response = client.get(f"/api/jobs/{job['id']}/pages/1/source.png")
         assert response.status_code == 200, response.text
