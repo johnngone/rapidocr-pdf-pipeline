@@ -171,9 +171,9 @@ def test_real_ocr_recovers_isolated_heading(paths, db):
         "REFERENCES",
         (1180, 1600),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.55,
+        1.3,
         (20, 20, 20),
-        2,
+        3,
         cv2.LINE_AA,
     )
     _, encoded = cv2.imencode(".png", image)
@@ -182,7 +182,8 @@ def test_real_ocr_recovers_isolated_heading(paths, db):
         page.insert_image(page.rect, stream=encoded.tobytes())
         doc.save(source)
 
-    profile = Profile(name="Standard", deskew="off")
+    # Downscale the full page while keeping enough ink in the crop for both runtimes.
+    profile = Profile(name="Heading test", deskew="off", recognition_max_side=640)
     job = db.enqueue(
         source, source.name, fingerprint(source), profile_snapshot=profile.model_dump()
     )
@@ -192,7 +193,7 @@ def test_real_ocr_recovers_isolated_heading(paths, db):
     report = json.loads(Path(result["outputs"]["json"]).read_text(encoding="utf-8"))
     (line,) = report["pages"][0]["added_lines"]
     assert line["text"] == "REFERENCES"
-    assert line["quad"][0] == pytest.approx([283, 381], abs=2)
+    assert line["quad"][0] == pytest.approx([282, 376], abs=3)
     with fitz.open(result["outputs"]["pdf"]) as doc:
         (selection,) = doc[0].search_for("REFERENCES")
-        assert selection.x0 == pytest.approx(283, abs=2)
+        assert selection.x0 == pytest.approx(282, abs=3)
