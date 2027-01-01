@@ -333,7 +333,8 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
     ):
         os.environ[name] = str(resources.cpu_threads)
     import pymupdf as fitz
-    from .pdf import add_text, image_hashes, prepare_pdf, save_searchable_pdf
+    from .ocr_quality import suspect_prose_lines
+    from .pdf import add_text, image_hashes, native_lines, prepare_pdf, save_searchable_pdf
     from .pages import PageProcessor, initialize, process
     from .parallel import bounded_map
 
@@ -364,7 +365,11 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
                     raise FileExistsError(f"Publication target changed: {destination}")
             else:
                 publish(temporary, destination)
-        update(ready_outputs=True, published_hashes=publication["hashes"])
+        update(
+            ready_outputs=True,
+            published_hashes=publication["hashes"],
+            warnings=publication.get("warnings", job["warnings"]),
+        )
         archive_job(db, paths, job_id, work)
         return
     update(
@@ -607,9 +612,22 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
         with fitz.open(ready) as final:
             if len(final) != len(doc):
                 raise IOError("Output page count differs from input")
-            for index, record in enumerate(records):
-                if record["lines"] and not final[index].get_text().strip():
+            for index, (page, record) in enumerate(zip(final, records)):
+                if index % 16 == 0:
+                    _cancel(db, job_id)
+                if record["lines"] and not page.get_text().strip():
                     raise IOError(f"Output page {index + 1} has no extractable text")
+                if sum(
+                    line.get("origin") in {"ocr", "existing_ocr"}
+                    for line in record["lines"]
+                ) >= 3:
+                    lines = native_lines(page, include_hidden=True)
+                    if suspect_prose_lines(
+                        lines, include_reversed=True, rotation=page.rotation
+                    ):
+                        warnings.append(
+                            f"Page {index + 1}: OCR line looks incomplete or runs backwards compared with nearby prose"
+                        )
             if profile.image_mode == "preserve" and profile.existing_text != "rebuild":
                 with fitz.open(work / "normalized.pdf") as before:
                     if image_hashes(before) != image_hashes(final):
@@ -672,7 +690,10 @@ def process_job(job_id: str, paths: Paths, device="cpu", engine_factory=None):
             else:
                 atomic_json(temporary, report)
             parts[kind], hashes[kind] = str(temporary), sha256(temporary)
-        atomic_json(manifest_path, {"parts": parts, "hashes": hashes})
+        atomic_json(
+            manifest_path,
+            {"parts": parts, "hashes": hashes, "warnings": report["warnings"]},
+        )
         update(
             state="publishing",
             stage="Publishing verified outputs",

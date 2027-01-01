@@ -1,3 +1,4 @@
+import json
 import math
 from pathlib import Path
 import shutil
@@ -80,6 +81,162 @@ def test_form_xobject_visible_text_survives(tmp_path):
         assert "NATIVE FORM TEXT" in d[0].get_text()
         assert "OLD FORM OCR" not in d[0].get_text()
         assert d[0].get_pixmap().samples == before
+
+
+@pytest.mark.parametrize(
+    "old_aliases", [("OCRLatin",), ("OCRUnicode",), ("OCRLatin", "OCRUnicode")]
+)
+def test_replacing_subset_ocr_fonts_preserves_text_and_pixels(tmp_path, old_aliases):
+    source, cleaned = tmp_path / "source.pdf", tmp_path / "cleaned.pdf"
+    ready = tmp_path / "ready.pdf"
+    samples = {
+        "OCRLatin": ("Old OCR", "New searchable OCR"),
+        "OCRUnicode": ("g\u2022", "\u6f22\u5b57"),
+    }
+    lines = [
+        {
+            "quad": [[20, y], [120, y], [120, y + 14], [20, y + 14]],
+            "text": samples[alias][0],
+        }
+        for alias, y in zip(old_aliases, (20, 45))
+    ]
+    with fitz.open() as doc:
+        page = doc.new_page()
+        add_text(page, lines)
+        page.insert_text((20, 85), "VISIBLE TEXT")
+        pixels = page.get_pixmap().samples
+        doc.subset_fonts()
+        doc.save(source)
+
+    prepare_pdf(source, cleaned, Profile(name="Default"), 300)
+    with fitz.open(cleaned) as doc:
+        page = doc[0]
+        assert all(
+            alias in {font[4] for font in page.get_fonts()} for alias in old_aliases
+        )
+        for line, alias in zip(lines, old_aliases):
+            line["text"] = samples[alias][1]
+        add_text(page, lines)
+        doc.subset_fonts()
+        save_searchable_pdf(doc, ready)
+
+    with fitz.open(ready) as doc:
+        page = doc[0]
+        text = page.get_text()
+        aliases = {font[4] for font in page.get_fonts()}
+        for alias in old_aliases:
+            old, new = samples[alias]
+            assert new in text and old not in text
+            assert f"{alias}_1" in aliases
+        assert "VISIBLE TEXT" in text
+        assert page.get_pixmap().samples == pixels
+
+
+def prose_lines(neighbor_turn=0, middle_turn=180, middle="Words that appear reversed"):
+    lines = []
+    for row, (y, width, text) in enumerate(
+        zip(
+            (40, 57, 77),
+            (250, 195, 270),
+            (
+                "Readable text before the middle line",
+                middle,
+                "Readable text after the middle line",
+            ),
+        )
+    ):
+        turn = middle_turn if row == 1 else neighbor_turn
+        quad = [[20, y], [20 + width, y], [20 + width, y + 14], [20, y + 14]]
+        if turn == 180:
+            quad = quad[2:] + quad[:2]
+        if turn == 90:
+            quad = [[x + 25, line_y] for line_y, x in quad]
+        lines.append(dict(text=text, quad=quad, origin="ocr"))
+    return lines
+
+
+@pytest.mark.parametrize(
+    "neighbor_turn,middle_turn,middle,expected",
+    [
+        (0, 180, "Words that appear reversed", True),
+        (0, 0, "The middle line reads normally", False),
+        (180, 180, "All text has the same direction", False),
+        (0, 90, "Sideways drafting label", False),
+        (0, 180, "123456", False),
+    ],
+)
+def test_final_ocr_audit_covers_retained_hidden_text(
+    paths, db, neighbor_turn, middle_turn, middle, expected
+):
+    source = paths.input / "retained OCR.pdf"
+    lines = prose_lines(neighbor_turn, middle_turn, middle)
+    with fitz.open() as doc:
+        page = doc.new_page(width=300, height=400)
+        add_text(page, lines)
+        doc.save(source)
+    profile = Profile(name="retain OCR", existing_text="skip", deskew="off")
+    job = db.enqueue(
+        source, source.name, fingerprint(source), profile_snapshot=profile.model_dump()
+    )
+    process_job(job["id"], paths, engine_factory=FakeEngine)
+    result = db.get(job["id"])
+    report = json.loads(Path(result["outputs"]["json"]).read_text(encoding="utf-8"))
+    assert report["pages"][0]["skipped_existing_text"]
+    assert result["warnings"] == report["warnings"]
+    assert sum("Page 1: OCR line looks" in item for item in result["warnings"]) == int(
+        expected
+    )
+    with fitz.open(result["outputs"]["pdf"]) as doc:
+        assert middle in doc[0].get_text()
+
+
+def test_resumed_ocr_audit_covers_checkpoints_without_retrying_empty_pages(
+    paths, db, monkeypatch
+):
+    from folderocr import pdf
+
+    class OldEngine(FakeEngine):
+        count = 0
+
+        def recognize(self, image):
+            self.count += 1
+            if self.count == 1:
+                return []
+            return [
+                dict(
+                    line,
+                    quad=(np.asarray(line["quad"]) * (image.shape[1] / 300)).tolist(),
+                )
+                for line in prose_lines()
+            ]
+
+    source = make_pdf(paths.input / "checkpointed.pdf", image=True, pages=2)
+    job = db.enqueue(source, source.name, fingerprint(source))
+    db.update(job["id"], resources={**job["resources"], "ocr_workers": 1})
+
+    def interrupt(*_args, **_kwargs):
+        raise OSError("Interrupted before final verification")
+
+    with monkeypatch.context() as old:
+        old.setattr(
+            "folderocr.sparse_ocr.retry_sparse_page",
+            lambda _p, _i, inverse, *_: ([], inverse),
+        )
+        old.setattr(pdf, "save_searchable_pdf", interrupt)
+        with pytest.raises(OSError, match="Interrupted before final verification"):
+            process_job(job["id"], paths, engine_factory=OldEngine)
+    assert db.get(job["id"])["completed_pages"] == 2
+
+    def unexpected_engine(*_args):
+        pytest.fail("The valid page checkpoints should bypass OCR")
+
+    process_job(job["id"], paths, engine_factory=unexpected_engine)
+    result = db.get(job["id"])
+    report = json.loads(Path(result["outputs"]["json"]).read_text(encoding="utf-8"))
+    assert report["pages"][0]["lines"] == []
+    assert result["warnings"] == report["warnings"]
+    assert result["warnings"].count("Page 1: no text recognized") == 1
+    assert sum("Page 2: OCR line looks" in item for item in result["warnings"]) == 1
 
 
 def test_no_text_warns_and_archive_hash_matches(paths, db):

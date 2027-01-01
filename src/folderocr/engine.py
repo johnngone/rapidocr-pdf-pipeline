@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import Profile, Resources
+from .ocr_quality import sparse_line, suspect_prose_lines
 
 
 class GPUError(RuntimeError):
@@ -23,13 +24,6 @@ def orientation_crop(image, model_shape):
         return image
     left = (width - keep_width) // 2
     return image[:, left : left + keep_width]
-
-
-def sparse_line(text, quad):
-    """Catch severe under-recognition, independent of line direction or script."""
-    q = np.asarray(quad, dtype=float)
-    ratio = np.linalg.norm(q[1] - q[0]) / max(np.linalg.norm(q[3] - q[0]), 0.1)
-    return ratio >= 8 and ratio > 2.5 * max(len("".join(text.split())), 1)
 
 
 def model_status(directory: Path, verify=False):
@@ -239,7 +233,7 @@ class Engine:
             raise
         if result.boxes is None or result.txts is None:
             return []
-        lines = []
+        detected = []
         for i, (quad, text, score) in enumerate(
             zip(result.boxes, result.txts, result.scores)
         ):
@@ -249,17 +243,36 @@ class Engine:
             if height >= 1.5 * width:
                 q = np.roll(q, -1, axis=0)
             flipped = i < len(self.ocr.crop_flips) and self.ocr.crop_flips[i]
-            retried = sparse_line(str(text), q)
+            text = str(text)
+            detected.append((quad, q, text, score, flipped, sparse_line(text, q)))
+        inconsistent = {}
+        if any(
+            flipped and sparse and score >= 0.90
+            for _, _, _, score, flipped, sparse in detected
+        ):
+            inconsistent = suspect_prose_lines(
+                [
+                    {
+                        "text": text,
+                        "quad": np.roll(q, -2, axis=0) if flipped else q,
+                        "origin": "ocr",
+                    }
+                    for _, q, text, _, flipped, _ in detected
+                ]
+            )
+        lines = []
+        for i, (quad, q, text, score, flipped, retried) in enumerate(detected):
+            contradicted = inconsistent.get(i, False)
             original = {
                 "text": str(text),
                 "confidence": float(score),
                 "flipped": bool(flipped),
             }
             alternate = None
-            # Short numeric labels and strong recognition retain their original result.
+            # Override a high score only if nearby prose contradicts the sparse reversed line.
             compare_orientation = (
                 flipped
-                and score < 0.90
+                and (score < 0.90 or contradicted)
                 and any(c.isalpha() for c in str(text))
                 and (
                     sum(c.isalpha() for c in str(text)) >= 4
@@ -281,8 +294,15 @@ class Engine:
                     and pair.scores[0] - pair.scores[1] >= 0.12
                 ):
                     alternative, confidence = pair.txts[0], pair.scores[0]
+                    char_count = sum(not char.isspace() for char in alternative)
+                    covers_line = (
+                        not contradicted
+                        or np.linalg.norm(q[1] - q[0])
+                        <= 1.4 * np.linalg.norm(q[3] - q[0]) * char_count
+                    )
                     if (
                         confidence >= 0.95
+                        and covers_line
                         and sum(c.isalpha() for c in alternative) >= 4
                         and sum(c.isalnum() for c in alternative)
                         >= sum(c.isalnum() for c in str(text))

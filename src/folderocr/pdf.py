@@ -264,7 +264,8 @@ def add_text(page, lines, invisible=True):
     if not lines:
         return
     primary, fallback = fonts()
-    inserted = set()
+    existing = {font[4] for font in page.get_fonts()}
+    inserted = {}
     for line in lines:
         text = line["text"].replace("\n", " ").replace("\r", " ").strip()
         if not text:
@@ -282,10 +283,16 @@ def add_text(page, lines, invisible=True):
         )
         name = "OCRLatin" if font is primary else "OCRUnicode"
         if name not in inserted:
+            # Stripping old OCR can leave a subset font with the same resource name.
+            alias = name
+            suffix = 1
+            while alias in existing:
+                alias = f"{name}_{suffix}"
+                suffix += 1
             page.insert_font(
-                fontname=name, fontbuffer=font.buffer, set_simple=font is primary
+                fontname=alias, fontbuffer=font.buffer, set_simple=font is primary
             )
-            inserted.add(name)
+            inserted[name] = alias
         size = height / (font.ascender - font.descender)
         sx = width / max(font.text_length(text, fontsize=size), 0.01)
         if line.get("warning") and line["origin"] == "ocr":
@@ -295,7 +302,7 @@ def add_text(page, lines, invisible=True):
         page.insert_text(
             point,
             text,
-            fontname=name,
+            fontname=inserted[name],
             fontsize=size,
             morph=(point, matrix),
             render_mode=3 if invisible else 0,

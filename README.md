@@ -18,7 +18,7 @@ docker compose up -d
 Open `http://localhost:8080`. Drop files in `folders/input` or upload multiple files from the dashboard. Subdirectories are preserved in output and originals. The default waits for five unchanged seconds before queuing a folder drop.
 
 ```sh
-docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.6.1
+docker pull ghcr.io/johnngone/rapidocr-pdf-pipeline:0.7.0
 ```
 
 | Mount | Purpose |
@@ -53,6 +53,10 @@ JPEG imports with supported EXIF rotations or mirroring keep their original enco
 Image preservation, image conversion, codec and deskew are separate controls. Lossless optimization changes structure/encoding while preserving decoded pixels. Custom exposes RGB, 8-bit/16-shade grayscale, 16/256-color palettes, bilevel threshold/dithering, JPEG quality/subsampling, lossy JPEG 2000 with an adjustable compression ratio, Flate, Group 4 and downsampling without upsampling. Reduced bit depth and resolution change the image even with a lossless codec. Pages containing unsupported embedded image masks keep their original image streams and continue through OCR. Their compression is skipped; shared images needed by those pages are preserved too. Page-specific notes appear in the dashboard, the output PDF Subject property, and the JSON sidecar when enabled. No flattening is applied unless Rebuild pages was explicitly selected.
 
 Line-orientation classification uses a central crop of long lines, following RapidOCR's upstream correction for the bundled v2 classifier. Recognition still receives each complete line. This prevents excessive horizontal squeezing from triggering false upside-down decisions without adding another inference pass.
+
+When a flipped line is unusually short for its detected box, nearby prose can trigger a comparison of both readings of that line. An unresolved fragment keeps the existing stretch cap in the searchable layer. A final text-layer check reports incomplete or reversed prose in job warnings and the enabled JSON sidecar.
+
+On a page with zero recognized lines and no retained text, OCR can retry an isolated heading crop. It can rerender that crop at up to 600 DPI when the source scan has enough detail. For small print on pages that already return text, use **Small Detailed** or **Medium Detailed** to give the detector more detail.
 
 Final PDF saving combines page content into compressed streams and compresses embedded fonts to keep the OCR layer small. This lossless step applies to every profile and retains image streams, text placement, and page graphics.
 
@@ -162,7 +166,7 @@ The watcher receives filesystem events and reconciles recursively at startup and
 
 Before OCR, preflight checks destination writes and atomic publication, available disk space, image structures and encoder availability, every page at OCR resolution, deskew/output geometry, and text-layer fonts. Unsupported transparency/masks cause page-specific compression fallback to the source images rather than document failure. OCR and compression then run concurrently, followed by output rendering and text verification before publication. Destination checks run again on retry. Later disk, device, inference or encoding failures can still occur; originals and completed OCR checkpoints remain protected.
 
-Each document coordinator snapshots and hash-verifies its source. Valid page checkpoints survive restart, cancellation and retry. Outputs are validated, staged, and atomically published without overwriting existing files. A document's three output files are published individually; a publication manifest lets recovery finish an interrupted set. Completion is recorded only after the original has been copied/moved and hash-verified. An archive failure retains the input and retry resumes finalization without OCR.
+Each document coordinator snapshots and hash-verifies its source. Valid page checkpoints, including pages with zero recognized lines, survive restart, cancellation, retry, and this upgrade. Reprocessing creates fresh page results. Outputs are validated, staged, and atomically published without overwriting existing files. A publication manifest lets recovery finish an interrupted set. Completion is recorded only after the original has been copied/moved and hash-verified. An archive failure retains the input and retry resumes finalization without OCR.
 
 Cancellation stops child processes; retries validate the compressed base and completed-page checkpoints before reuse. Old checkpoint formats are regenerated.
 

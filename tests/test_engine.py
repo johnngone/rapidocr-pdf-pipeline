@@ -175,6 +175,72 @@ def test_sparse_guard_leaves_normal_scripts_and_orientations_alone(text, quad):
     assert not sparse_line(text, quad)
 
 
+@pytest.mark.parametrize(
+    "neighbors,candidate,upright_score,flipped_score,compare,changed",
+    [
+        ((0, 0), "A complete continuation line", 0.97, 0.64, True, True),
+        ((0, 0), "A complete continuation line", 0.94, 0.64, True, False),
+        ((0, 0), "A complete continuation line", 0.97, 0.92, True, False),
+        ((0, 0), "A short reply", 0.97, 0.64, True, False),
+        ((0, 0), "123456789012345678901", 0.97, 0.64, True, False),
+        ((0, 0), "Word.....................", 0.97, 0.64, True, False),
+        ((0, None), "A complete continuation line", 0.97, 0.64, False, False),
+        ((0, 180), "A complete continuation line", 0.97, 0.64, False, False),
+        ((180, 180), "A complete continuation line", 0.97, 0.64, False, False),
+    ],
+)
+def test_high_confidence_sparse_flip_requires_neighbor_agreement_and_full_reading(
+    neighbors, candidate, upright_score, flipped_score, compare, changed
+):
+    from types import SimpleNamespace
+
+    from folderocr.engine import Engine
+
+    fragment = "t1t2t3"
+    boxes = [
+        np.array([[10, y], [290, y], [290, y + 13], [10, y + 13]], dtype=float)
+        for y in (10, 27, 46)
+    ]
+    for index, direction in zip((0, 2), neighbors):
+        if direction is None:
+            boxes[index][1:3, 0] = 30
+    texts = [
+        "The first full line of instructions" if neighbors[0] is not None else "14",
+        fragment,
+        "The next complete line of prose" if neighbors[1] is not None else "16",
+    ]
+
+    class OCR:
+        crop_flips = [neighbors[0] == 180, True, neighbors[1] == 180]
+        compared = False
+
+        def __call__(self, _image):
+            return SimpleNamespace(boxes=boxes, txts=texts, scores=[0.99] * 3)
+
+        def crop_text_regions(self, image, requested):
+            return [image]
+
+        def recognize_txt(self, crops):
+            if len(crops) == 2:
+                self.compared = True
+                return SimpleNamespace(
+                    txts=[candidate, fragment], scores=[upright_score, flipped_score]
+                )
+            return SimpleNamespace(txts=[fragment], scores=[0.99])
+
+    engine = object.__new__(Engine)
+    engine.ocr = OCR()
+    engine.device = "cpu"
+
+    lines = engine.recognize(np.zeros((80, 320, 3), dtype=np.uint8))
+    assert engine.ocr.compared == compare
+    assert lines[0]["text"] == texts[0] and lines[2]["text"] == texts[2]
+    assert lines[1]["text"] == (candidate if changed else fragment)
+    assert ("warning" in lines[1]) != changed
+    expected = boxes[1] if changed else np.roll(boxes[1], -2, axis=0)
+    assert np.allclose(lines[1]["quad"], expected)
+
+
 def test_unresolved_line_stretch_is_bounded_in_pdf():
     import pymupdf as fitz
     from folderocr.pdf import add_text
