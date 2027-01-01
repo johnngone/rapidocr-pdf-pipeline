@@ -4,11 +4,28 @@
 
 Drop PDFs or images into a folder, receive searchable PDFs and extraction sidecars, and archive the unchanged originals after successful verification. Everything runs locally in one container, with a small desktop/mobile dashboard.
 
-**Status:** initial release. CPU execution is covered by automated tests. The isolated CUDA runtime is experimental until validated on the intended GPU. Start with copies in separate test folders.
+> [!WARNING]
+> **Deprecated — end of life: 2027-01-01.**
+> This project is no longer maintained. No further features, bug fixes, dependency updates, or security releases will be provided.
+> [DecypherPDF](https://github.com/johnngone/DecypherPDF) is its successor.
+> The v0.7.0 image and release assets remain available for existing installations, but there is no in-place upgrade or automatic data migration.
 
-## Run
+## Successor
 
-Use Linux amd64 with Docker. Download `compose.yaml` from a [release](https://github.com/johnngone/rapidocr-pdf-pipeline/releases), create the four `folders` subdirectories, and ensure the configured UID/GID can write to each. The data folder must be on local storage for SQLite WAL; input and output may be separate mounts.
+Use [DecypherPDF](https://github.com/johnngone/DecypherPDF). It is a separate application built from this project's processing engine. Use a new set of folders and a separate database; do not point it at an existing RapidOCR PDF Pipeline `/data` directory.
+
+- **Docker Compose:** use the `compose.yaml` from the current DecypherPDF release and its `ghcr.io/johnngone/decypherpdf` image.
+- **Unraid:** import `decypherpdf.xml` from the current DecypherPDF release.
+
+See the DecypherPDF README and release downloads for installation and upgrade instructions.
+
+**Legacy status:** v0.7.0 is the final release. The sections below are retained for existing installations.
+
+## Legacy installation (v0.7.0)
+
+These instructions are for existing RapidOCR PDF Pipeline installations only.
+
+Use Linux amd64 with Docker. Download `compose.yaml` from the final [v0.7.0 release](https://github.com/johnngone/rapidocr-pdf-pipeline/releases/tag/v0.7.0), create the four `folders` subdirectories, and ensure the configured UID/GID can write to each. The data folder must be on local storage for SQLite WAL; input and output may be separate mounts.
 
 ```sh
 mkdir -p folders/input folders/output folders/originals folders/data
